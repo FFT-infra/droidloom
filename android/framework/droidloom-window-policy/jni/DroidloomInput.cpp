@@ -195,21 +195,37 @@ bool DroidloomInput::inject(uintptr_t context, const DroidloomInputEvent* event,
                 ui::LogicalDisplayId{event->display}, {}, event->action, event->flags, keyCode,
                 event->scanCode, event->meta, event->repeat, event->downTime, event->eventTime);
         androidEvent = &key;
-    } else if (event->kind == 1 && event->count > 0 && event->count <= 32) {
+    } else if ((event->kind == 1 || event->kind == 8) && event->count > 0 && event->count <= 32) {
+        const bool stylus = event->kind == 8;
+        if (stylus && event->count != 1) return false;
         std::array<PointerProperties, 32> properties{};
         std::array<PointerCoords, 32> coords{};
         for (int32_t i = 0; i < event->count; ++i) {
             properties[i].id = event->pointers[i].id;
-            properties[i].toolType = ToolType::FINGER;
+            properties[i].toolType = stylus
+                    ? (event->keyCode == 4 ? ToolType::ERASER : ToolType::STYLUS) : ToolType::FINGER;
             coords[i].setAxisValue(AMOTION_EVENT_AXIS_X, event->pointers[i].x);
             coords[i].setAxisValue(AMOTION_EVENT_AXIS_Y, event->pointers[i].y);
             coords[i].setAxisValue(AMOTION_EVENT_AXIS_PRESSURE, event->pointers[i].pressure);
             coords[i].setAxisValue(AMOTION_EVENT_AXIS_SIZE, 1.0f);
         }
-        motion.initialize(ids.nextId(), 0, AINPUT_SOURCE_TOUCHSCREEN, ui::LogicalDisplayId{event->display},
-                {}, event->action, 0, ftl::Flags<MotionFlag>(event->flags), 0, 0, 0, MotionClassification::NONE,
-                ui::Transform{}, 1.0f, 1.0f, AMOTION_EVENT_INVALID_CURSOR_POSITION,
-                AMOTION_EVENT_INVALID_CURSOR_POSITION, ui::Transform{}, event->downTime,
+        if (stylus) {
+            coords[0].setAxisValue(AMOTION_EVENT_AXIS_TILT, event->pointers[1].x);
+            coords[0].setAxisValue(AMOTION_EVENT_AXIS_ORIENTATION, event->pointers[1].y);
+        }
+        motion.initialize(ids.nextId(), 0,
+                stylus ? AINPUT_SOURCE_STYLUS : AINPUT_SOURCE_TOUCHSCREEN, ui::LogicalDisplayId{event->display},
+                {}, event->action, stylus ? event->scanCode : 0,
+                // Android reports orientation as 0 unless the event says its
+                // device supports it, and a pen's tilt direction is a full circle.
+                stylus ? ftl::Flags<MotionFlag>{MotionFlag::SUPPORTS_ORIENTATION,
+                                                MotionFlag::SUPPORTS_DIRECTIONAL_ORIENTATION}
+                       : ftl::Flags<MotionFlag>(event->flags), 0,
+                stylus ? event->meta : 0, stylus ? event->flags : 0, MotionClassification::NONE,
+                ui::Transform{}, 1.0f, 1.0f,
+                AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                ui::Transform{}, event->downTime,
                 event->eventTime, event->count, properties.data(), coords.data());
         androidEvent = &motion;
     } else if (event->kind == 7) {

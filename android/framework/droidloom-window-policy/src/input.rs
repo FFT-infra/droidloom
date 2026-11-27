@@ -81,12 +81,24 @@ struct Key {
     code: i32,
 }
 
+#[derive(Clone)]
+struct Pen {
+    tool: u32,
+    down: bool,
+    hovering: bool,
+    buttons: u8,
+    down_time: u64,
+    last_time: u64,
+    event: Event,
+}
+
 #[derive(Clone, Default)]
 pub struct Engine {
     targets: BTreeMap<i32, Target>,
     gestures: BTreeMap<i32, Gesture>,
     keys: BTreeMap<(i32, u32), Key>,
     locks: BTreeMap<i32, i32>,
+    pens: BTreeMap<i32, Pen>,
     // Android resolves injected touchscreen input to one device per display,
     // not one device per task. Keep the first task's ownership until release;
     // contacts begun on another task must never become a new DOWN mid-contact.
@@ -139,6 +151,9 @@ impl Engine {
             return Ok(None);
         };
         let event = match sample.payload {
+            Payload::Stylus { .. } => {
+                return Err("stylus requires batch dispatch");
+            }
             Payload::Touch { x, y, pressure } => {
                 if self.suppress_touch(sample) {
                     return Ok(None);
@@ -151,9 +166,221 @@ impl Engine {
                 vertical,
                 horizontal,
             } => Self::scroll(sample, target, x, y, vertical, horizontal),
-            Payload::Key { repeat, serial } => self.key(sample, repeat, serial)?,
+            Payload::Key { repeat, serial } => {
+                if android_keycode(sample.code).is_none() {
+                    return Ok(None);
+                }
+                self.key(sample, repeat, serial)?
+            }
         };
         Ok(Some(RoutedEvent { target, event }))
+    }
+
+    pub fn process_batch(&mut self, sample: Sample) -> Result<Vec<RoutedEvent>, &'static str> {
+        if matches!(sample.payload, Payload::Stylus { .. }) {
+            return self.stylus(sample);
+        }
+        self.process(sample)
+            .map(|event| event.into_iter().collect())
+    }
+
+    fn stylus(&mut self, sample: Sample) -> Result<Vec<RoutedEvent>, &'static str> {
+        let Some(target) = self.targets.get(&sample.task).copied().filter(|target| {
+            target.display == sample.display && target.incarnation == sample.incarnation
+        }) else {
+            return Ok(Vec::new());
+        };
+        let Payload::Stylus {
+            x,
+            y,
+            pressure,
+            tilt_x,
+            tilt_y,
+            eraser,
+            buttons,
+        } = sample.payload
+        else {
+            return Err("stylus payload");
+        };
+        let meta = self.meta(sample.task);
+        let mut result = Vec::new();
+        if matches!(sample.action, 2 | 5) {
+            return Ok(
+                if self
+                    .pens
+                    .get(&sample.task)
+                    .is_some_and(|pen| pen.tool == sample.code)
+                {
+                    self.cancel_pen(target, sample.timestamp)
+                } else {
+                    Vec::new()
+                },
+            );
+        }
+        // An enter replaces the old tool, cancelling any unfinished stroke.
+        if sample.action != 0
+            && self
+                .pens
+                .get(&sample.task)
+                .is_some_and(|pen| pen.tool != sample.code)
+        {
+            return Ok(Vec::new());
+        }
+        if sample.action == 0 {
+            result.extend(self.cancel_pen(target, sample.timestamp));
+        }
+        if !self.pens.contains_key(&sample.task) {
+            if matches!(sample.action, 2 | 4 | 5 | 6) {
+                return Ok(result);
+            }
+            let event = Event {
+                kind: 8,
+                display: target.display,
+                count: 1,
+                ..Event::default()
+            };
+            self.pens.insert(
+                sample.task,
+                Pen {
+                    tool: sample.code,
+                    down: false,
+                    hovering: false,
+                    buttons: 0,
+                    down_time: sample.timestamp,
+                    last_time: sample.timestamp,
+                    event,
+                },
+            );
+        }
+        let pen = self.pens.get_mut(&sample.task).unwrap();
+        pen.last_time = pen.last_time.max(sample.timestamp);
+        pen.event.key_code = if eraser { 4 } else { 2 }; // Android ToolType.
+        pen.event.meta = meta;
+        pen.event.event_time = pen.last_time;
+        pen.event.pointers[0] = Pointer {
+            id: 0,
+            x: x + target.left as f32,
+            y: y + target.top as f32,
+            pressure: if pen.down { pressure } else { 0.0 },
+        };
+        // Additional axes occupy an unused C ABI slot, never a second pointer.
+        let tx = tilt_x.clamp(-89.999, 89.999).to_radians().tan();
+        let ty = tilt_y.clamp(-89.999, 89.999).to_radians().tan();
+        pen.event.pointers[1].x = tx.hypot(ty).atan();
+        pen.event.pointers[1].y = if tx == 0.0 && ty == 0.0 {
+            0.0
+        } else {
+            (-tx).atan2(ty)
+        };
+        let mut actions = Vec::new();
+        match sample.action {
+            0 => {
+                pen.hovering = true;
+                actions.push((9, 0));
+            }
+            1 => {
+                if !pen.down && !pen.hovering {
+                    pen.hovering = true;
+                    actions.push((9, 0));
+                }
+                actions.push((if pen.down { 2 } else { 7 }, 0));
+            }
+            2 | 5 => {
+                if pen.down {
+                    actions.push((3, 0));
+                    pen.down = false;
+                }
+                if pen.hovering {
+                    actions.push((10, 0));
+                    pen.hovering = false;
+                }
+            }
+            3 => {
+                if pen.down {
+                    actions.push((3, 0));
+                }
+                if pen.hovering {
+                    actions.push((10, 0));
+                    pen.hovering = false;
+                }
+                pen.down = true;
+                pen.down_time = pen.last_time;
+                actions.push((0, 0));
+            }
+            4 => {
+                if pen.down {
+                    pen.down = false;
+                    actions.push((1, 0));
+                }
+                if !pen.hovering {
+                    pen.hovering = true;
+                    actions.push((9, 0));
+                }
+            }
+            6 => {
+                if pen.down {
+                    for bit in [1, 2] {
+                        if (pen.buttons ^ buttons) & bit != 0 {
+                            actions.push((
+                                if buttons & bit != 0 { 11 } else { 12 },
+                                i32::from(bit) << 5,
+                            ));
+                        }
+                    }
+                } else if pen.hovering {
+                    // Android drops a button press or release from a pointer that is not
+                    // down. A hovering pen carries its buttons in buttonState.
+                    actions.push((7, 0));
+                }
+            }
+            _ => return Err("stylus action"),
+        }
+        if sample.action == 6 {
+            pen.buttons = buttons;
+        }
+        for (action, button) in actions {
+            let mut event = pen.event;
+            event.action = action;
+            event.scan_code = button;
+            event.flags = i32::from(buttons) << 5;
+            event.down_time = if matches!(action, 7 | 9 | 10) {
+                pen.last_time
+            } else {
+                pen.down_time
+            };
+            event.pointers[0].pressure = if matches!(action, 0 | 2 | 11 | 12) && pen.down {
+                pressure
+            } else {
+                0.0
+            };
+            result.push(RoutedEvent { target, event });
+        }
+        if matches!(sample.action, 2 | 5) {
+            self.pens.remove(&sample.task);
+        }
+        Ok(result)
+    }
+
+    fn cancel_pen(&mut self, target: Target, now: u64) -> Vec<RoutedEvent> {
+        let Some(pen) = self.pens.remove(&target.task) else {
+            return Vec::new();
+        };
+        let mut event = pen.event;
+        event.down_time = pen.down_time;
+        event.event_time = now.max(pen.last_time);
+        event.pointers[0].pressure = 0.0;
+        event.flags = 0;
+        event.scan_code = 0;
+        let mut result = Vec::new();
+        if pen.down {
+            event.action = 3;
+            result.push(RoutedEvent { target, event });
+        }
+        if pen.hovering {
+            event.action = 10;
+            result.push(RoutedEvent { target, event });
+        }
+        result
     }
 
     fn suppress_touch(&mut self, sample: Sample) -> bool {
@@ -190,6 +417,8 @@ impl Engine {
             if let Ok(scan_code) = u32::try_from(event.event.scan_code) {
                 self.keys.remove(&(event.target.task, scan_code));
             }
+        } else if event.event.kind == 8 {
+            self.pens.remove(&event.target.task);
         }
     }
 
@@ -421,6 +650,7 @@ impl Engine {
             });
         }
         self.locks.remove(&task);
+        cancelled.extend(self.cancel_pen(target, now));
         cancelled
     }
 }
@@ -461,6 +691,224 @@ mod tests {
             ..touch(0, 0)
         }
     }
+    fn pen(action: u8, tool: u32, eraser: bool, buttons: u8) -> Sample {
+        let record = droidloom_input_protocol::encode_stylus(
+            0,
+            42,
+            100,
+            7,
+            droidloom_input_protocol::Stylus {
+                tool,
+                action,
+                x_fixed: 3 << 16,
+                y_fixed: 5 << 16,
+                pressure: 32768,
+                tilt_x: 30,
+                tilt_y: -45,
+                eraser,
+                buttons,
+            },
+        )
+        .unwrap();
+        let droidloom_input_protocol::Record::Input(sample) =
+            droidloom_input_protocol::decode(&record).unwrap()
+        else {
+            panic!("pen sample")
+        };
+        sample
+    }
+
+    #[test]
+    fn native_pen_preserves_hover_stroke_eraser_and_axes() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        let enter = engine.process_batch(pen(0, 9, true, 0)).unwrap();
+        assert_eq!(
+            (
+                enter[0].event.kind,
+                enter[0].event.action,
+                enter[0].event.key_code
+            ),
+            (8, 9, 4)
+        );
+        assert_eq!(enter[0].event.pointers[0].pressure, 0.0);
+        let hover = engine.process_batch(pen(1, 9, true, 0)).unwrap();
+        assert_eq!(hover[0].event.action, 7);
+        assert!(hover[0].event.pointers[1].x > 0.0);
+        let down = engine.process_batch(pen(3, 9, true, 0)).unwrap();
+        assert_eq!(
+            down.iter().map(|r| r.event.action).collect::<Vec<_>>(),
+            [10, 0]
+        );
+        assert!((down[1].event.pointers[0].pressure - 0.5).abs() < 0.001);
+        assert_eq!(
+            engine.process_batch(pen(1, 9, true, 0)).unwrap()[0]
+                .event
+                .action,
+            2
+        );
+        let up = engine.process_batch(pen(4, 9, true, 0)).unwrap();
+        assert_eq!(
+            up.iter().map(|r| r.event.action).collect::<Vec<_>>(),
+            [1, 9]
+        );
+        assert_eq!(
+            engine.process_batch(pen(2, 9, true, 0)).unwrap()[0]
+                .event
+                .action,
+            10
+        );
+        assert!(engine.reset(200).is_empty());
+    }
+
+    #[test]
+    fn pen_route_retirement_cancels_only_its_own_stroke() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        engine.publish(
+            Target {
+                task: 43,
+                token: 11,
+                ..target()
+            },
+            1,
+        );
+        engine.process_batch(pen(0, 9, false, 0)).unwrap();
+        engine.process_batch(pen(3, 9, false, 0)).unwrap();
+        engine
+            .process(Sample {
+                task: 43,
+                ..key(29, 0, 0)
+            })
+            .unwrap();
+        let cancelled = engine.retire(42, 7, 200);
+        assert_eq!(cancelled.len(), 1);
+        assert_eq!(
+            (
+                cancelled[0].target.token,
+                cancelled[0].event.kind,
+                cancelled[0].event.action
+            ),
+            (9, 8, 3)
+        );
+        assert_eq!(engine.reset(300)[0].target.task, 43);
+        assert!(
+            engine
+                .process_batch(pen(1, 9, false, 0))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pen_buttons_and_replaced_tools_do_not_leave_a_stroke_held() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        engine.process_batch(pen(0, 9, false, 0)).unwrap();
+        engine.process_batch(pen(3, 9, false, 1)).unwrap();
+        let button = engine.process_batch(pen(6, 9, false, 1)).unwrap();
+        assert_eq!(
+            (
+                button[0].event.action,
+                button[0].event.scan_code,
+                button[0].event.flags
+            ),
+            (11, 32, 32)
+        );
+        let release = engine.process_batch(pen(6, 9, false, 0)).unwrap();
+        assert_eq!(
+            (release[0].event.action, release[0].event.scan_code),
+            (12, 32)
+        );
+        let replace = engine.process_batch(pen(0, 10, false, 0)).unwrap();
+        assert_eq!(
+            replace.iter().map(|r| r.event.action).collect::<Vec<_>>(),
+            [3, 9]
+        );
+        // Late proximity-out from the first tool must not cancel its successor.
+        assert!(
+            engine
+                .process_batch(pen(2, 9, false, 0))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(engine.reset(200)[0].event.action, 10);
+    }
+
+    #[test]
+    fn hovering_pen_reports_buttons_in_button_state_only() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        engine.process_batch(pen(0, 9, false, 0)).unwrap();
+        let press = engine.process_batch(pen(6, 9, false, 2)).unwrap();
+        assert_eq!(
+            press
+                .iter()
+                .map(|r| (r.event.action, r.event.scan_code, r.event.flags))
+                .collect::<Vec<_>>(),
+            [(7, 0, 64)]
+        );
+        // The button is already held when the pen touches, so no press follows.
+        let down = engine.process_batch(pen(3, 9, false, 2)).unwrap();
+        assert_eq!(
+            down.iter()
+                .map(|r| (r.event.action, r.event.flags))
+                .collect::<Vec<_>>(),
+            [(10, 64), (0, 64)]
+        );
+        let release = engine.process_batch(pen(6, 9, false, 0)).unwrap();
+        assert_eq!(
+            release
+                .iter()
+                .map(|r| (r.event.action, r.event.scan_code, r.event.flags))
+                .collect::<Vec<_>>(),
+            [(12, 64, 0)]
+        );
+    }
+
+    #[test]
+    fn remote_keyboard_preserves_keypad_and_numlock_semantics() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        let lock = engine.process(key(69, 0, 0)).unwrap().unwrap().event;
+        assert_eq!((lock.key_code, lock.meta & 0x20_0000), (143, 0x20_0000));
+        engine.process(key(69, 1, 0)).unwrap();
+        for (scan, android) in [
+            (55, 155),
+            (71, 151),
+            (78, 157),
+            (82, 144),
+            (83, 158),
+            (98, 154),
+            (117, 161),
+        ] {
+            let event = engine.process(key(scan, 0, 0)).unwrap().unwrap().event;
+            assert_eq!(event.key_code, android);
+            assert_ne!(event.meta & 0x20_0000, 0);
+            engine.process(key(scan, 1, 0)).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_unmapped_vendor_key_does_not_cancel_a_remote_control_modifier() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        engine.process(key(29, 0, 0)).unwrap();
+        assert!(engine.process(key(0x2ff, 0, 0)).unwrap().is_none());
+        assert!(engine.process(key(0x2ff, 1, 0)).unwrap().is_none());
+        let a = engine.process(key(30, 0, 0)).unwrap().unwrap().event;
+        assert_ne!(a.meta & 0x1000, 0);
+        assert_eq!(
+            engine
+                .process(key(29, 1, 0))
+                .unwrap()
+                .unwrap()
+                .event
+                .key_code,
+            113
+        );
+    }
+
     #[test]
     fn a_scroll_is_one_mouse_event_at_the_window_position() {
         let mut engine = Engine::default();
