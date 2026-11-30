@@ -57,6 +57,11 @@ compile_error!("Droidloom supports only aarch64 and x86_64 hosts");
 const DRM_DEVICE_MAJOR: u64 = 226;
 const DRM_RENDER_MINOR_BASE: u64 = 128;
 const MAX_RENDER_NODE_UEVENT_BYTES: usize = 64 * 1024;
+const V4L2_CAP_VIDEO_M2M_MPLANE: u32 = 0x0000_4000;
+const V4L2_CAP_DEVICE_CAPS: u32 = 0x8000_0000;
+const V4L2_QUERYCAP_IOCTL: libc::c_ulong = 0x8068_5600;
+const ANDROID_IRIS_VIDEO_NODE: &str = "video0";
+const ANDROID_CAMERA_GID: u32 = 1006;
 const PRIVATE_SYSCTL_DIRECTORY: &str = "android-private-sysctls";
 const PRIVATE_NET_CORE_DIRECTORY: &str = "net-core";
 const PRIVATE_BPF_SYSCTLS: [(&str, &str); 2] =
@@ -2009,6 +2014,13 @@ fn create_private_dev(spec: &CellSpec, root: &Path) -> Result<(), DevelopmentErr
             eprintln!("droidloom-supervisor: no media DMA heap, apps cannot decode media: {error}");
         }
     }
+    if spec.video_decoder == Some(crate::VideoDecoderBackend::Iris) {
+        if let Err(error) = create_iris_decoder_node(&dev) {
+            eprintln!(
+                "droidloom-supervisor: warning: Iris video decoding is unavailable ({error}); continuing without it"
+            );
+        }
+    }
 
     let denial_target = root.join(ANDROID_DENIAL_SOCKET);
     create_mount_target(&denial_target)?;
@@ -2089,6 +2101,140 @@ fn create_auxiliary_device(root: &Path, path: &Path) -> Result<(), DevelopmentEr
     fs::create_dir_all(target.parent().expect("device parent"))
         .map_err(|source| io_error("create private graphics device directory", source))?;
     make_device_node(&target, "c", major, minor, "666")
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct IrisVideoDecoder {
+    major: u32,
+    minor: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct V4l2Capability {
+    driver: [u8; 16],
+    card: [u8; 32],
+    bus_info: [u8; 32],
+    version: u32,
+    capabilities: u32,
+    device_caps: u32,
+    reserved: [u32; 3],
+}
+
+fn c_string_field(bytes: &[u8]) -> &str {
+    let end = bytes
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(bytes.len());
+    std::str::from_utf8(&bytes[..end]).unwrap_or("")
+}
+
+fn is_iris_decoder_capability(capability: &V4l2Capability, effective_caps: u32) -> bool {
+    c_string_field(&capability.driver) == "iris_driver"
+        && c_string_field(&capability.card) == "Iris Decoder"
+        && effective_caps & V4L2_CAP_VIDEO_M2M_MPLANE != 0
+}
+
+fn discover_iris_video_decoder() -> Result<IrisVideoDecoder, DevelopmentError> {
+    let class_root = Path::new("/sys/class/video4linux");
+    let entries = fs::read_dir(class_root)
+        .map_err(|source| io_error("enumerate host V4L2 devices", source))?;
+    let mut matches = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| io_error("read host V4L2 entry", source))?;
+        let Some(node_name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !node_name
+            .strip_prefix("video")
+            .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            continue;
+        }
+        let device_link = entry.path().join("device/driver");
+        let driver = match fs::canonicalize(&device_link) {
+            Ok(driver) => driver,
+            Err(_) => continue,
+        };
+        if driver.file_name().and_then(OsStr::to_str) != Some("qcom-iris") {
+            continue;
+        }
+
+        let host_path = Path::new("/dev").join(&node_name);
+        let metadata = fs::symlink_metadata(&host_path)
+            .map_err(|source| io_error("stat candidate Iris decoder", source))?;
+        if !metadata.file_type().is_char_device() {
+            return Err(DevelopmentError::InvalidInput(format!(
+                "{} is not a character device",
+                host_path.display()
+            )));
+        }
+        let (major, minor) = linux_device_numbers(metadata.rdev());
+        let uevent = fs::read_to_string(format!("/sys/dev/char/{major}:{minor}/uevent"))
+            .map_err(|source| io_error("read candidate Iris decoder identity", source))?;
+        if !uevent
+            .lines()
+            .any(|line| line == format!("DEVNAME={node_name}"))
+        {
+            return Err(DevelopmentError::InvalidInput(format!(
+                "{} does not match its kernel device identity",
+                host_path.display()
+            )));
+        }
+
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&host_path)
+            .map_err(|source| io_error("open candidate Iris decoder for QUERYCAP", source))?;
+        let mut capability = V4l2Capability::default();
+        // SAFETY: V4L2 defines VIDIOC_QUERYCAP as _IOR('V', 0, struct
+        // v4l2_capability); repr(C) matches the kernel UAPI layout.
+        let result = unsafe {
+            libc::ioctl(
+                file.as_raw_fd(),
+                V4L2_QUERYCAP_IOCTL,
+                std::ptr::addr_of_mut!(capability),
+            )
+        };
+        if result != 0 {
+            return Err(io_error(
+                "query candidate Iris decoder capabilities",
+                io::Error::last_os_error(),
+            ));
+        }
+        let caps = if capability.capabilities & V4L2_CAP_DEVICE_CAPS != 0 {
+            capability.device_caps
+        } else {
+            capability.capabilities
+        };
+        if !is_iris_decoder_capability(&capability, caps) {
+            continue;
+        }
+        matches.push(IrisVideoDecoder {
+            major: u32::try_from(major).expect("validated V4L2 major"),
+            minor: u32::try_from(minor).expect("validated V4L2 minor"),
+        });
+    }
+
+    match matches.len() {
+        1 => Ok(matches.remove(0)),
+        0 => Err(DevelopmentError::InvalidInput(
+            "no Qualcomm Iris V4L2 video decoder is present on this host".into(),
+        )),
+        count => Err(DevelopmentError::InvalidInput(format!(
+            "expected exactly one Qualcomm Iris decoder, found {count}"
+        ))),
+    }
+}
+
+fn create_iris_decoder_node(dev: &Path) -> Result<(), DevelopmentError> {
+    let decoder = discover_iris_video_decoder()?;
+    let node = dev.join(ANDROID_IRIS_VIDEO_NODE);
+    // The Codec2 service runs as user media with the camera supplementary
+    // group; the private node is inaccessible to other Android groups.
+    make_device_node(&node, "c", decoder.major, decoder.minor, "660")?;
+    set_owner(&node, 0, ANDROID_CAMERA_GID)
 }
 
 fn auxiliary_graphics_device_numbers(path: &Path) -> Result<(u32, u32), DevelopmentError> {
