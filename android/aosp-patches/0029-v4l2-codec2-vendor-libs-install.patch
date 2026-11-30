@@ -1,0 +1,55 @@
+diff --git a/common/Android.bp b/common/Android.bp
+index 6b571c9..b0157a1 100644
+--- a/common/Android.bp
++++ b/common/Android.bp
+@@ -7,9 +7,9 @@ package {
+     default_applicable_licenses: ["external_v4l2_codec2_license"],
+ }
+ 
+-cc_library {
++cc_library_shared {
+     name: "libv4l2_codec2_common",
+-    vendor_available: true,
++    vendor: true,
+ 
+     defaults: [
+         "libcodec2-impl-defaults",
+diff --git a/components/Android.bp b/components/Android.bp
+index 73efcf2..4d55a94 100644
+--- a/components/Android.bp
++++ b/components/Android.bp
+@@ -7,7 +7,7 @@ package {
+     default_applicable_licenses: ["external_v4l2_codec2_license"],
+ }
+ 
+-cc_library {
++cc_library_shared {
+     name: "libv4l2_codec2_components",
+     vendor: true,
+ 
+diff --git a/plugin_store/Android.bp b/plugin_store/Android.bp
+index 4eeb52d..6427512 100644
+--- a/plugin_store/Android.bp
++++ b/plugin_store/Android.bp
+@@ -9,7 +9,7 @@ package {
+ 
+ cc_library_shared {
+     name: "libc2plugin_store",
+-    vendor_available: true,
++    vendor: true,
+ 
+     defaults: [
+         "libcodec2-impl-defaults",
+diff --git a/v4l2/Android.bp b/v4l2/Android.bp
+index fe8043b..4aaca7c 100644
+--- a/v4l2/Android.bp
++++ b/v4l2/Android.bp
+@@ -7,7 +7,7 @@ package {
+     default_applicable_licenses: ["external_v4l2_codec2_license"],
+ }
+ 
+-cc_library {
++cc_library_shared {
+     name: "libv4l2_codec2_v4l2",
+     vendor: true,
+ 
