@@ -138,3 +138,12 @@ PRODUCT_VENDOR_PROPERTIES += \
     dalvik.vm.heaptargetutilization=0.75 \
     dalvik.vm.heapminfree=512k \
     dalvik.vm.heapmaxfree=8m
+
+# Qualcomm Iris V4L2 decoders are registered by AOSP's v4l2_codec2 store.
+# The cell opts in with "video_decoder": "iris" in cell.json; the supervisor
+# then exposes the host decoder as /dev/video0.
+PRODUCT_PACKAGES += droidloom-v4l2-codec2-service
+PRODUCT_COPY_FILES += \
+    vendor/droidloom/android/device/droidloom_arm64/media_codecs_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_c2.xml
+# Must stay equal to concurrent-instances in media_codecs_c2.xml.
+PRODUCT_VENDOR_PROPERTIES += ro.vendor.v4l2_codec2.decode_concurrent_instances=4

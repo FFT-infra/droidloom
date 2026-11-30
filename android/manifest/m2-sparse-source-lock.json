@@ -301,6 +301,37 @@
       "purpose": "DRM render-node and syncobj ABI"
     },
     {
+      "path": "external/minijail",
+      "name": "platform/external/minijail",
+      "commit": "26ff82bac9c77ef25d0a913ee09ed11ccdfdab78",
+      "purpose": "Pinned Android 17 minijail library required by the AIDL Codec2 service sandbox"
+    },
+    {
+      "path": "external/libjpeg-turbo",
+      "name": "platform/external/libjpeg-turbo",
+      "commit": "a83d12ab3266dae9a9a0ab8f3c1799459d24ed96",
+      "purpose": "Pinned AOSP Android 17 libjpeg provider required by libyuv in Codec2 utilities"
+    },
+    {
+      "path": "external/libyuv",
+      "name": "platform/external/libyuv",
+      "commit": "49130481509c59cdd486a05595fd809adafedf39",
+      "purpose": "Pinned AOSP Android 17 libyuv dependency required by Codec2 framework utilities"
+    },
+    {
+      "path": "external/v4l2_codec2",
+      "name": "platform/external/v4l2_codec2",
+      "commit": "1226adff48e591f0b6cac8d3a271a7324d8fc0ec",
+      "purpose": "Pinned AOSP Android 17 V4L2 Codec2 components and libraries for the sheng AIDL service",
+      "sparse_paths": [
+        "common",
+        "components",
+        "plugin_store",
+        "service",
+        "v4l2"
+      ]
+    },
+    {
       "path": "external/libpalmrejection",
       "name": "platform/external/libpalmrejection",
       "commit": "8fed07868a7efb8cad6467119c3de47bace7999f",

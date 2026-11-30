@@ -923,6 +923,7 @@ mod tests {
             gpu: Default::default(),
             render_node: "/dev/dri/renderD128".into(),
             graphics_backend: crate::GraphicsBackend::default(),
+            video_decoder: None,
             denial_socket: "/run/user/1000/denial/native-bridge.sock".into(),
         }
     }

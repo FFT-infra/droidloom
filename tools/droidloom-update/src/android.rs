@@ -117,6 +117,42 @@ const PATCHES: &[(&str, &str)] = &[
         "android/aosp-patches/0017-build-hwui-vulkan-unset.patch",
     ),
     (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0015-v4l2-codec2-zero-unknown-dimensions.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0025-v4l2-codec2-query-required-input-buffer-size.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0027-v4l2-codec2-av1-decoder.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0018-v4l2-codec2-drc-output-reconfigure.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0019-v4l2-codec2-gralloc-dmabuf-identity.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0020-v4l2-codec2-guard-unmapped-capture-buffer.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0021-v4l2-codec2-recycle-initial-eos-buffer.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0024-v4l2-codec2-igba-surface-output.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0028-v4l2-codec2-keep-input-buffer-size-floor.patch",
+    ),
+    (
         "external/libdrm",
         "android/aosp-patches/0036-libdrm-2.4.134.patch",
     ),
