@@ -7,7 +7,7 @@ PRODUCT_BRAND := Droidloom
 PRODUCT_MODEL := Droidloom ARM64 cell
 PRODUCT_MANUFACTURER := Droidloom
 
-PRODUCT_SOONG_NAMESPACES += vendor/droidloom
+PRODUCT_SOONG_NAMESPACES += vendor/droidloom external/v4l2_codec2
 
 PRODUCT_BUILD_SYSTEM_IMAGE := false
 PRODUCT_BUILD_SYSTEM_OTHER_IMAGE := false
