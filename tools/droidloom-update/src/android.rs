@@ -153,6 +153,10 @@ const PATCHES: &[(&str, &str)] = &[
         "android/aosp-patches/0028-v4l2-codec2-keep-input-buffer-size-floor.patch",
     ),
     (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0029-v4l2-codec2-vendor-libs-install.patch",
+    ),
+    (
         "external/libdrm",
         "android/aosp-patches/0036-libdrm-2.4.134.patch",
     ),
