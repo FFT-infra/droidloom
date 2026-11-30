@@ -44,4 +44,18 @@
             <Limit name="concurrent-instances" max="4" />
         </MediaCodec>
     </Decoders>
+    <!-- The Iris encoder is V4L2 stateful and takes H.264 at up to 4K30.
+         Ranked below the software encoder until a recording passes on the
+         device; the framework then prefers it for its supported formats. -->
+    <Encoders>
+        <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc" rank="128">
+            <Limit name="size" min="16x16" max="3840x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-972000" />
+            <Limit name="bitrate" range="1-120000000" />
+            <Limit name="concurrent-instances" max="4" />
+            <Limit name="complexity" range="1-5" default="1" />
+        </MediaCodec>
+    </Encoders>
 </MediaCodecs>

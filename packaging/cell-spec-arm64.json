@@ -241,5 +241,6 @@
   "denial_socket": "/run/user/1001/droidloom/native-bridge.sock",
   "render_node": "/dev/dri/renderD128",
   "graphics_backend": "drm",
+  "video_decoder": "iris",
   "shared_storage_directories": []
 }
