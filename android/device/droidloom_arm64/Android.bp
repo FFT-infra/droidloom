@@ -14,7 +14,14 @@ cc_binary {
         "liblog",
         "libutils",
     ],
-    required: ["android.hardware.media.c2-default-seccomp_policy", "droidloom-v4l2-codec2-extended-seccomp-policy"],
+    required: [
+        "android.hardware.media.c2-default-seccomp_policy",
+        "droidloom-v4l2-codec2-extended-seccomp-policy",
+        "libv4l2_codec2_v4l2",
+        "libv4l2_codec2_components",
+        "libv4l2_codec2_common",
+        "libc2plugin_store",
+    ],
     init_rc: ["droidloom-v4l2-codec2-service.rc"],
     vintf_fragments: ["droidloom-v4l2-codec2-service.xml"],
 }
