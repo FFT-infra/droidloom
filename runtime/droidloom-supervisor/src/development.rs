@@ -61,6 +61,7 @@ const V4L2_CAP_VIDEO_M2M_MPLANE: u32 = 0x0000_4000;
 const V4L2_CAP_DEVICE_CAPS: u32 = 0x8000_0000;
 const V4L2_QUERYCAP_IOCTL: libc::c_ulong = 0x8068_5600;
 const ANDROID_IRIS_VIDEO_NODE: &str = "video0";
+const ANDROID_IRIS_ENCODER_NODE: &str = "video1";
 const ANDROID_CAMERA_GID: u32 = 1006;
 const PRIVATE_SYSCTL_DIRECTORY: &str = "android-private-sysctls";
 const PRIVATE_NET_CORE_DIRECTORY: &str = "net-core";
@@ -2033,7 +2034,7 @@ fn create_private_dev(spec: &CellSpec, root: &Path) -> Result<(), DevelopmentErr
         }
     }
     if spec.video_decoder == Some(crate::VideoDecoderBackend::Iris) {
-        if let Err(error) = create_iris_decoder_node(&dev) {
+        if let Err(error) = create_iris_codec_nodes(&dev) {
             eprintln!(
                 "droidloom-supervisor: warning: Iris video decoding is unavailable ({error}); continuing without it"
             );
@@ -2146,13 +2147,13 @@ fn c_string_field(bytes: &[u8]) -> &str {
     std::str::from_utf8(&bytes[..end]).unwrap_or("")
 }
 
-fn is_iris_decoder_capability(capability: &V4l2Capability, effective_caps: u32) -> bool {
+fn is_iris_capability(capability: &V4l2Capability, effective_caps: u32, card: &str) -> bool {
     c_string_field(&capability.driver) == "iris_driver"
-        && c_string_field(&capability.card) == "Iris Decoder"
+        && c_string_field(&capability.card) == card
         && effective_caps & V4L2_CAP_VIDEO_M2M_MPLANE != 0
 }
 
-fn discover_iris_video_decoder() -> Result<IrisVideoDecoder, DevelopmentError> {
+fn discover_iris_video_node(card: &str, missing: &str) -> Result<IrisVideoDecoder, DevelopmentError> {
     let class_root = Path::new("/sys/class/video4linux");
     let entries = fs::read_dir(class_root)
         .map_err(|source| io_error("enumerate host V4L2 devices", source))?;
@@ -2225,7 +2226,7 @@ fn discover_iris_video_decoder() -> Result<IrisVideoDecoder, DevelopmentError> {
         } else {
             capability.capabilities
         };
-        if !is_iris_decoder_capability(&capability, caps) {
+        if !is_iris_capability(&capability, caps, card) {
             continue;
         }
         matches.push(IrisVideoDecoder {
@@ -2236,22 +2237,41 @@ fn discover_iris_video_decoder() -> Result<IrisVideoDecoder, DevelopmentError> {
 
     match matches.len() {
         1 => Ok(matches.remove(0)),
-        0 => Err(DevelopmentError::InvalidInput(
-            "no Qualcomm Iris V4L2 video decoder is present on this host".into(),
-        )),
+        0 => Err(DevelopmentError::InvalidInput(missing.into())),
         count => Err(DevelopmentError::InvalidInput(format!(
-            "expected exactly one Qualcomm Iris decoder, found {count}"
+            "expected exactly one Qualcomm Iris {card} node, found {count}"
         ))),
     }
 }
 
-fn create_iris_decoder_node(dev: &Path) -> Result<(), DevelopmentError> {
-    let decoder = discover_iris_video_decoder()?;
-    let node = dev.join(ANDROID_IRIS_VIDEO_NODE);
+fn create_iris_codec_nodes(dev: &Path) -> Result<(), DevelopmentError> {
     // The Codec2 service runs as user media with the camera supplementary
-    // group; the private node is inaccessible to other Android groups.
-    make_device_node(&node, "c", decoder.major, decoder.minor, "660")?;
-    set_owner(&node, 0, ANDROID_CAMERA_GID)
+    // group; the private nodes are inaccessible to other Android groups.
+    // V4L2 codec2 scans /dev/video0 through /dev/video9 and tells an encoder
+    // from a decoder by its card, so the encoder needs its own node.
+    let decoder = discover_iris_video_node(
+        "Iris Decoder",
+        "no Qualcomm Iris V4L2 video decoder is present on this host",
+    )?;
+    let decoder_node = dev.join(ANDROID_IRIS_VIDEO_NODE);
+    make_device_node(&decoder_node, "c", decoder.major, decoder.minor, "660")?;
+    set_owner(&decoder_node, 0, ANDROID_CAMERA_GID)?;
+    match discover_iris_video_node(
+        "Iris Encoder",
+        "no Qualcomm Iris V4L2 video encoder is present on this host",
+    ) {
+        Ok(encoder) => {
+            let encoder_node = dev.join(ANDROID_IRIS_ENCODER_NODE);
+            make_device_node(&encoder_node, "c", encoder.major, encoder.minor, "660")?;
+            set_owner(&encoder_node, 0, ANDROID_CAMERA_GID)
+        }
+        Err(error) => {
+            // A host without the encoder keeps the decoder; recording then
+            // falls back to the software encoder.
+            eprintln!("droidloom-supervisor: no Iris video encoder, recording uses software: {error}");
+            Ok(())
+        }
+    }
 }
 
 fn auxiliary_graphics_device_numbers(path: &Path) -> Result<(u32, u32), DevelopmentError> {
