@@ -599,7 +599,10 @@ impl Dispatch<ZwpTabletToolV2, ()> for App {
                 tool.tilt = (tilt_degrees(tilt_x), tilt_degrees(tilt_y));
                 tool.dirty_motion = true;
             }
-            tablet::zwp_tablet_tool_v2::Event::ProximityIn { surface, .. } => {
+            tablet::zwp_tablet_tool_v2::Event::ProximityIn { serial, surface, .. } => {
+                if state.tablet_tool_mut(tool_id).supported {
+                    proxy.set_cursor(serial, None, 0, 0);
+                }
                 if state.direct_input.supports_stylus() {
                     state.cancel_tablet_tool(tool_id);
                 }
@@ -646,9 +649,13 @@ impl Dispatch<ZwpTabletToolV2, ()> for App {
                 tablet_trace!("Droidloom tablet: ProximityOut tool_id={tool_id}");
                 state.tablet_tool_mut(tool_id).pending_proximity_out = true;
             }
-            tablet::zwp_tablet_tool_v2::Event::Down { .. } => {
+            tablet::zwp_tablet_tool_v2::Event::Down { serial } => {
                 tablet_trace!("Droidloom tablet: Down tool_id={tool_id}");
-                state.tablet_tool_mut(tool_id).pending_down = true;
+                let tool = state.tablet_tool_mut(tool_id);
+                if tool.supported {
+                    proxy.set_cursor(serial, None, 0, 0);
+                }
+                tool.pending_down = true;
             }
             tablet::zwp_tablet_tool_v2::Event::Up => {
                 tablet_trace!("Droidloom tablet: Up tool_id={tool_id}");
