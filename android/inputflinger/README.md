@@ -45,7 +45,7 @@ whose US characters would replace the layout's symbols. Its character map also
 remaps the scan code where that layout moves keys; otherwise the receiver's
 US-position key code stands.
 
-The receiver validates input ABI 9 and rejects stale incarnations. It sleeps in
+The receiver validates input ABI 10 and rejects stale incarnations. It sleeps in
 socket polling at idle, cancels keys/gestures on disconnect or route retirement,
 and retains Binder tokens through cancellation dispatch. Native input ABI 2
 metadata prevents mixed framework/Composer builds. The Wayland presenter writes
@@ -62,7 +62,7 @@ payloads travel directly to the host. No standalone input bridge remains.
 controllers without a `/dev/input` node. The presenter watches the host's
 `/dev/input`, opens every node with gamepad or joystick buttons and no letter
 keys or pointer buttons (Steam's virtual gamepad aside, which mirrors a
-physical one), and sends its descriptor in an input ABI 9 controller record.
+physical one), and sends its descriptor in an input ABI 10 controller record.
 The receiver hands it to `EventHub::addHostController`, which opens it as an
 ordinary evdev device: Android's key layouts by vendor and product, axes,
 rumble and player lights all apply. The device keeps a duplicate, so a reopen
