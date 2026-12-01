@@ -157,6 +157,10 @@ const PATCHES: &[(&str, &str)] = &[
         "android/aosp-patches/0029-v4l2-codec2-vendor-libs-install.patch",
     ),
     (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0040-v4l2-codec2-encode-impl-defined-yuv.patch",
+    ),
+    (
         "external/libdrm",
         "android/aosp-patches/0036-libdrm-2.4.134.patch",
     ),
