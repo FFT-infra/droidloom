@@ -45,10 +45,10 @@
         </MediaCodec>
     </Decoders>
     <!-- The Iris encoder is V4L2 stateful and takes H.264 at up to 4K30.
-         Ranked below the software encoder until a recording passes on the
-         device; the framework then prefers it for its supported formats. -->
+         Ranked ahead of the software encoder (rank 512); the framework falls
+         back to software for formats outside the limits below. -->
     <Encoders>
-        <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc" rank="128">
+        <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc" rank="256">
             <Limit name="size" min="16x16" max="3840x2160" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
