@@ -1,0 +1,104 @@
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+index 730827c..692d52a 100644
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -47,6 +47,25 @@ size_t GetMaxOutputBufferSize(const ui::Size& size) {
+ #define V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR (V4L2_CID_MPEG_BASE + 644)
+ #endif
+ 
++// Returns whether the specified bitstream contains a sync frame: an IDR slice for H.264 or an
++// IRAP picture for HEVC. Some V4L2 encoder drivers never set V4L2_BUF_FLAG_KEYFRAME on the buffers
++// they return, so the encoded bitstream is inspected instead.
++bool containsSyncFrame(const uint8_t* data, size_t length, uint32_t pixFmt) {
++    if (data == nullptr) return false;
++    for (size_t i = 0; i + 4 <= length; ++i) {
++        if (data[i] != 0x00 || data[i + 1] != 0x00 || data[i + 2] != 0x01) continue;
++        if (pixFmt == V4L2_PIX_FMT_H264) {
++            if ((data[i + 3] & 0x1f) == 5) return true;
++        } else if (pixFmt == V4L2_PIX_FMT_HEVC) {
++            const uint8_t nalType = (data[i + 3] >> 1) & 0x3f;
++            if (nalType >= 16 && nalType <= 23) return true;
++        } else {
++            return false;
++        }
++    }
++    return false;
++}
++
+ }  // namespace
+ 
+ // static
+@@ -227,6 +246,8 @@ bool V4L2Encoder::initialize(C2Config::profile_t outputProfile, std::optional<ui
+         return false;
+     }
+ 
++    mOutputPixelFormat = outputPixelFormat;
++
+     mDevice = V4L2Device::create();
+     if (!mDevice) {
+         ALOGE("Failed to create V4L2 device");
+@@ -939,12 +960,25 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+ 
+     std::unique_ptr<BitstreamBuffer> bitstreamBuffer =
+             std::move(mOutputBuffers[buffer->bufferId()]);
++
++    // The driver normally reports whether a buffer holds a key frame. Some drivers never set
++    // V4L2_BUF_FLAG_KEYFRAME though; in that case look for a sync frame in the bitstream itself,
++    // otherwise every frame is reported as a non-key frame and clients that need a key frame to
++    // start (such as MPEG4Writer) drop the whole stream.
++    bool keyFrame = buffer->isKeyframe();
++    if (!keyFrame && encodedDataSize > 0) {
++        C2ConstLinearBlock keyFrameBlock = bitstreamBuffer->dmabuf->share(
++                bitstreamBuffer->dmabuf->offset(), encodedDataSize, C2Fence());
++        C2ReadView keyFrameView = keyFrameBlock.map().get();
++        keyFrame = containsSyncFrame(keyFrameView.data(), encodedDataSize, mOutputPixelFormat);
++    }
++
+     if (encodedDataSize > 0) {
+         if (!mInjectParamsBeforeIDR) {
+             // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
+             mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
+-                                    buffer->isKeyframe(), std::move(bitstreamBuffer));
+-        } else if (!buffer->isKeyframe()) {
++                                    keyFrame, std::move(bitstreamBuffer));
++        } else if (!keyFrame) {
+             // We need to inject SPS and PPS before IDR frames, but this frame is not a key frame.
+             // We can return the buffer as-is, but need to update our SPS and PPS cache if required.
+             C2ConstLinearBlock constBlock = bitstreamBuffer->dmabuf->share(
+@@ -952,7 +986,7 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+             C2ReadView readView = constBlock.map().get();
+             extractSPSPPS(readView.data(), encodedDataSize, &mCachedSPS, &mCachedPPS);
+             mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
+-                                    buffer->isKeyframe(), std::move(bitstreamBuffer));
++                                    keyFrame, std::move(bitstreamBuffer));
+         } else {
+             // We need to inject our cached SPS and PPS NAL units to the IDR frame. It's possible
+             // this frame already has SPS and PPS NAL units attached, in which case we only need to
+@@ -975,11 +1009,11 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+             size_t newSize = prependSPSPPSToIDR(readView.data(), encodedDataSize, writeView.data(),
+                                                 writeView.size(), &mCachedSPS, &mCachedPPS);
+             if (newSize > 0) {
+-                mOutputBufferDoneCb.Run(newSize, timestamp.InMicroseconds(), buffer->isKeyframe(),
++                mOutputBufferDoneCb.Run(newSize, timestamp.InMicroseconds(), keyFrame,
+                                         std::move(prependedBitstreamBuffer));
+             } else {
+                 mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
+-                                        buffer->isKeyframe(), std::move(bitstreamBuffer));
++                                        keyFrame, std::move(bitstreamBuffer));
+             }
+         }
+     }
+diff --git a/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h b/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
+index d1eb656..90f7dfc 100644
+--- a/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
++++ b/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
+@@ -155,6 +155,9 @@ private:
+     // Required output buffer byte size.
+     uint32_t mOutputBufferSize = 0;
+ 
++    // The pixel format of the encoded output stream.
++    uint32_t mOutputPixelFormat = 0;
++
+     // How often we want to request the V4L2 device to create a key frame.
+     uint32_t mKeyFramePeriod = 0;
+     // Key frame counter, a key frame will be requested each time it reaches zero.
