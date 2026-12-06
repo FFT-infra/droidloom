@@ -163,11 +163,11 @@ const PATCHES: &[(&str, &str)] = &[
     ),
     (
         "external/v4l2_codec2",
-        "android/aosp-patches/0040-v4l2-codec2-encoder-input-cpu-read.patch",
+        "android/aosp-patches/0043-v4l2-codec2-encoder-input-cpu-read.patch",
     ),
     (
         "external/v4l2_codec2",
-        "android/aosp-patches/0041-v4l2-codec2-encoder-keyframe-from-bitstream.patch",
+        "android/aosp-patches/0044-v4l2-codec2-encoder-keyframe-from-bitstream.patch",
     ),
     (
         "external/libdrm",
