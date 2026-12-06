@@ -170,6 +170,14 @@ const PATCHES: &[(&str, &str)] = &[
         "android/aosp-patches/0044-v4l2-codec2-encoder-keyframe-from-bitstream.patch",
     ),
     (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0045-v4l2-codec2-defer-capture-streamon-until-drc.patch",
+    ),
+    (
+        "external/v4l2_codec2",
+        "android/aosp-patches/0046-v4l2-codec2-probe-supported-codecs.patch",
+    ),
+    (
         "external/libdrm",
         "android/aosp-patches/0036-libdrm-2.4.134.patch",
     ),

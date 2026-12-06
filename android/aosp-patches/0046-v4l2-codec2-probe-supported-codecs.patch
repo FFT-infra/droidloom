@@ -1,0 +1,69 @@
+diff --git a/v4l2/V4L2ComponentStore.cpp b/v4l2/V4L2ComponentStore.cpp
+index 98e491e..6729570 100644
+--- a/v4l2/V4L2ComponentStore.cpp
++++ b/v4l2/V4L2ComponentStore.cpp
+@@ -20,6 +20,7 @@
+ #include <v4l2_codec2/components/ComponentStore.h>
+ #include <v4l2_codec2/v4l2/V4L2ComponentCommon.h>
+ #include <v4l2_codec2/v4l2/V4L2ComponentFactory.h>
++#include <v4l2_codec2/v4l2/V4L2Device.h>
+ 
+ namespace android {
+ 
+@@ -41,23 +42,40 @@ std::shared_ptr<C2ComponentStore> V4L2ComponentStore::Create() {
+     builder.encoder(V4L2ComponentName::kVP8Encoder, VideoCodec::VP8, &V4L2ComponentFactory::create);
+     builder.encoder(V4L2ComponentName::kVP9Encoder, VideoCodec::VP9, &V4L2ComponentFactory::create);
+ 
+-    builder.decoder(V4L2ComponentName::kH264Decoder, VideoCodec::H264,
+-                    &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kVP8Decoder, VideoCodec::VP8, &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kVP9Decoder, VideoCodec::VP9, &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kHEVCDecoder, VideoCodec::HEVC,
+-                    &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kAV1Decoder, VideoCodec::AV1,
+-                    &V4L2ComponentFactory::create);
++    auto decoderSupported = [](VideoCodec codec) {
++        scoped_refptr<V4L2Device> device = V4L2Device::create();
++        return device && device->open(V4L2Device::Type::kDecoder,
++                                      V4L2Device::videoCodecToPixFmt(codec));
++    };
+ 
+-    builder.decoder(V4L2ComponentName::kH264SecureDecoder, VideoCodec::H264,
+-                    &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kVP8SecureDecoder, VideoCodec::VP8,
+-                    &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kVP9SecureDecoder, VideoCodec::VP9,
+-                    &V4L2ComponentFactory::create);
+-    builder.decoder(V4L2ComponentName::kHEVCSecureDecoder, VideoCodec::HEVC,
+-                    &V4L2ComponentFactory::create);
++    if (decoderSupported(VideoCodec::H264)) {
++        builder.decoder(V4L2ComponentName::kH264Decoder, VideoCodec::H264,
++                        &V4L2ComponentFactory::create);
++        builder.decoder(V4L2ComponentName::kH264SecureDecoder, VideoCodec::H264,
++                        &V4L2ComponentFactory::create);
++    }
++    if (decoderSupported(VideoCodec::VP8)) {
++        builder.decoder(V4L2ComponentName::kVP8Decoder, VideoCodec::VP8,
++                        &V4L2ComponentFactory::create);
++        builder.decoder(V4L2ComponentName::kVP8SecureDecoder, VideoCodec::VP8,
++                        &V4L2ComponentFactory::create);
++    }
++    if (decoderSupported(VideoCodec::VP9)) {
++        builder.decoder(V4L2ComponentName::kVP9Decoder, VideoCodec::VP9,
++                        &V4L2ComponentFactory::create);
++        builder.decoder(V4L2ComponentName::kVP9SecureDecoder, VideoCodec::VP9,
++                        &V4L2ComponentFactory::create);
++    }
++    if (decoderSupported(VideoCodec::HEVC)) {
++        builder.decoder(V4L2ComponentName::kHEVCDecoder, VideoCodec::HEVC,
++                        &V4L2ComponentFactory::create);
++        builder.decoder(V4L2ComponentName::kHEVCSecureDecoder, VideoCodec::HEVC,
++                        &V4L2ComponentFactory::create);
++    }
++    if (decoderSupported(VideoCodec::AV1)) {
++        builder.decoder(V4L2ComponentName::kAV1Decoder, VideoCodec::AV1,
++                        &V4L2ComponentFactory::create);
++    }
+ 
+     store = std::shared_ptr<C2ComponentStore>(std::move(builder).build());
+     platformStore = store;
