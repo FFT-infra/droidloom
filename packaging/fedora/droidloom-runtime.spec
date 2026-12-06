@@ -81,8 +81,11 @@ fi
 /usr/lib/systemd/user/droidloom-gpu.socket
 /usr/lib/systemd/user/droidloom-recovery.service
 /usr/lib/systemd/user/droidloom.service
+/usr/lib/udev/rules.d/70-droidloom.rules
 /usr/share/doc/droidloom
 /usr/share/droidloom
+/usr/share/applications/droidloom-install-apk.desktop
+/usr/share/desktop-directories/droidloom.directory
 /usr/share/licenses/droidloom-runtime
 /usr/share/polkit-1/actions/org.droidloom.setup.policy
 /usr/share/selinux/packages/droidloom_fedora.pp
