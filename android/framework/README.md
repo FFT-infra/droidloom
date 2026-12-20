@@ -149,6 +149,14 @@ Android down at 0 % or a critical battery level. The cell runs on the host's
 power and the host shuts down when its battery is empty; Android stopping first
 only took the user's apps away, as on a charger too slow to show as charging.
 
+`0016-droidloom-stylus-key-fallback.patch` extends ViewRootImpl's
+`SyntheticKeyboardHandler` so unhandled Focus Pen keys (`KEYCODE_BUTTON_7` /
+`KEYCODE_BUTTON_8` with evdev scan codes `262`/`263`/`331`/`332`) fall back to
+standard AOSP `KEYCODE_STYLUS_BUTTON_PRIMARY` / `KEYCODE_STYLUS_BUTTON_SECONDARY`.
+Xiaomi-SDK apps consume `194`/`195` directly without triggering fallback, while
+standard Android drawing and note apps act on `308`/`309` without per-package
+rules.
+
 `DroidloomCredential` gives Android user 0 a random 32-character password that
 nobody types. The lifecycle daemon keeps it beside the cell's storage on the
 host, readable by root alone, and gives it to system_server at each start

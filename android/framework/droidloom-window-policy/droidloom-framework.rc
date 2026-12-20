@@ -97,7 +97,20 @@ service droidloom-location-setup /system/bin/sh /droidloom/ime/location-setup
     oneshot
     stdio_to_kmsg
 
+# HyperOS Focus Pen Pro settings for Xiaomi hosts so note apps detect Pro
+# capabilities without an Xposed module or per-package rules.
+service droidloom-xiaomi-pen-setup /system/bin/sh /droidloom/ime/xiaomi-pen-setup
+    class late_start
+    user shell
+    group shell
+    disabled
+    oneshot
+    stdio_to_kmsg
+
 on property:sys.boot_completed=1
     start droidloom-ime-setup
     start droidloom-location-setup
     start droidloom-app-optimize
+
+on property:sys.boot_completed=1 && property:ro.product.manufacturer=Xiaomi
+    start droidloom-xiaomi-pen-setup
