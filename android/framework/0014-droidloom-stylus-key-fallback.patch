@@ -1,0 +1,50 @@
+From: Droidloom <droidloom@localhost>
+Subject: [PATCH] input: fall back unhandled Focus Pen keys to AOSP stylus buttons
+
+Baseline: frameworks/base 94b4c163b7dfe5ce3607f7bb8456f9573f7de57d.
+
+Xiaomi Focus Pen buttons arrive as KEYCODE_BUTTON_7 (194) and KEYCODE_BUTTON_8
+(195) so Xiaomi-SDK note apps (StarNote, FreeNotes, etc.) consume them natively.
+Apps that follow the standard Android stylus contract (Notein, Krita, OneNote,
+Clip Studio Paint, etc.) leave 194/195 unhandled.
+
+When an application window does not consume BUTTON_7/BUTTON_8 carrying a Focus
+Pen evdev scan code (BTN_6/BTN_7 = 262/263 or BTN_STYLUS/BTN_STYLUS2 = 331/332),
+ViewRootImpl's SyntheticKeyboardHandler re-enqueues KEYCODE_STYLUS_BUTTON_PRIMARY
+(308) or KEYCODE_STYLUS_BUTTON_SECONDARY (309) with FLAG_FALLBACK. Apps that
+handle 194/195 never reach this path, and real gamepads with different scan
+codes are unaffected.
+diff --git a/core/java/android/view/ViewRootImpl.java b/core/java/android/view/ViewRootImpl.java
+--- a/core/java/android/view/ViewRootImpl.java
++++ b/core/java/android/view/ViewRootImpl.java
+@@ -9703,6 +9703,30 @@ public final class ViewRootImpl implements ViewParent,
+                         flags, event.getSource(), null);
+                 fallbackAction.recycle();
+                 enqueueInputEvent(fallbackEvent);
++                return;
++            }
++
++            // Fall back unhandled Focus Pen buttons (194/195) to standard AOSP
++            // stylus primary/secondary buttons (308/309) without per-app rules.
++            // Restricted to Focus Pen scan codes so gamepads are unaffected.
++            final int scanCode = event.getScanCode();
++            int stylusFallback = KeyEvent.KEYCODE_UNKNOWN;
++            if (keyCode == KeyEvent.KEYCODE_BUTTON_7
++                    && (scanCode == 262 || scanCode == 331)) {
++                stylusFallback = KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY;
++            } else if (keyCode == KeyEvent.KEYCODE_BUTTON_8
++                    && (scanCode == 263 || scanCode == 332)) {
++                stylusFallback = KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY;
++            }
++            if (stylusFallback != KeyEvent.KEYCODE_UNKNOWN) {
++                final int flags = event.getFlags() | KeyEvent.FLAG_FALLBACK;
++                KeyEvent fallbackEvent = KeyEvent.obtain(
++                        event.getDownTime(), event.getEventTime(),
++                        event.getAction(), stylusFallback,
++                        event.getRepeatCount(), metaState,
++                        event.getDeviceId(), scanCode,
++                        flags, event.getSource(), null);
++                enqueueInputEvent(fallbackEvent);
+             }
+         }
+     }

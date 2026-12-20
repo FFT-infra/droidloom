@@ -525,6 +525,10 @@ const PATCHES: &[(&str, &str)] = &[
         "frameworks/base",
         "android/framework/0013-droidloom-host-owns-low-battery.patch",
     ),
+    (
+        "frameworks/base",
+        "android/framework/0014-droidloom-stylus-key-fallback.patch",
+    ),
 ];
 #[derive(Serialize, Deserialize)]
 struct Original {

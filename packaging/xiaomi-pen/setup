@@ -1,0 +1,16 @@
+#!/system/bin/sh
+# Android init invokes this once after boot on Xiaomi hosts, as shell.
+# Publishes the HyperOS Focus Pen Pro settings that note apps read to expose
+# Pro stylus gesture options without overriding app-owned button actions.
+set -eu
+export PATH=/system/bin:/system/xbin
+
+if [ "$(getprop ro.product.manufacturer)" != "Xiaomi" ]; then
+    exit 0
+fi
+
+cmd settings put secure setting_stylus_version 8
+cmd settings put system setting_stylus_version 8
+cmd settings put system stylus_pencil_engine_version 0.3.2
+cmd settings put system touch_film_stylus_first_connect 1
+cmd settings put system stylus_hover_enable 1
