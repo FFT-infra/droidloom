@@ -1,16 +1,19 @@
-//! Host Xiaomi Focus Pen Pro gesture evdev reader.
+//! Host Xiaomi Focus Pen Pro evdev reader (barrel gestures + `ABS_BRAKE` posture).
 //!
-//! The Focus Pen Pro exposes its tip, pressure and tilt on a standard tablet
-//! node (`NVTCapacitivePenP81c`) that reaches Android through Wayland
-//! `zwp_tablet_manager_v2`, while its four barrel gestures (pinch, double-tap,
-//! slide up, slide down) arrive on a separate virtual evdev node
-//! (`Xiaomi Focus Pen Pro Gestures`, `BTN_6..=BTN_9`).
+//! The Focus Pen Pro exposes its tip, pressure and tilt on `NVTCapacitivePenP81c`,
+//! which reaches Android through Wayland `zwp_tablet_manager_v2`, while two
+//! Focus Pen Pro extensions do not travel over Wayland tablet-v2:
 //!
-//! `libinput` does not classify a buttons-only node without axes, so this
-//! watcher monitors `/dev/input` with `inotify` (just like `controllers.rs`),
-//! opens that gesture node non-blockingly when present, and forwards its four
-//! button transitions to the active Android task without touching any pen tip
-//! node or running a separate relay daemon.
+//! 1. Its four barrel gestures (pinch, double-tap, slide up, slide down) arrive
+//!    on a separate virtual evdev node (`Xiaomi Focus Pen Pro Gestures`,
+//!    `BTN_6..=BTN_9`). `libinput` ignores buttons-only nodes without axes.
+//! 2. Its IMU-fused barrel rotation angle arrives on `NVTCapacitivePenP81c` as
+//!    `EV_ABS ABS_BRAKE` (`0..360` / signed degrees). `libinput` does not map
+//!    `ABS_BRAKE` to `zwp_tablet_tool_v2::rotation`.
+//!
+//! This watcher monitors `/dev/input` with `inotify` (just like `controllers.rs`),
+//! opens both nodes read-only and non-exclusively (no `EVIOCGRAB`) when present,
+//! and feeds gesture keys and posture updates directly to the active Android task.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
@@ -22,10 +25,17 @@ use std::path::Path;
 
 const INPUT_DIR: &str = "/dev/input";
 const GESTURE_DEVICE_NAME: &str = "Xiaomi Focus Pen Pro Gestures";
+const POSTURE_DEVICE_NAME: &str = "NVTCapacitivePenP81c";
 /// Linux `EV_KEY`.
 const EV_KEY: u16 = 0x01;
+/// Linux `EV_ABS`.
+const EV_ABS: u16 = 0x03;
 /// Linux `KEY_MAX`.
 const KEY_MAX: usize = 0x2ff;
+/// Linux `ABS_MAX`.
+const ABS_MAX: usize = 0x3f;
+/// Linux `ABS_BRAKE` (`0x0a`), used by Focus Pen Pro for barrel roll posture.
+const ABS_BRAKE: u16 = 0x0a;
 /// `BTN_6`..=`BTN_9` (pinch, double-tap, slide up, slide down).
 pub(super) const GESTURE_BUTTON_FIRST: u32 = 0x106;
 pub(super) const GESTURE_BUTTON_LAST: u32 = 0x109;
@@ -39,20 +49,33 @@ pub(super) struct GestureEvent {
     pub(super) pressed: bool,
 }
 
-struct OpenNode {
-    fd: OwnedFd,
-    pressed: BTreeSet<u32>,
+/// One decoded Focus Pen Pro evdev event.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PenEvent {
+    Gesture(GestureEvent),
+    /// Normalized barrel roll angle in whole degrees `0..360`.
+    Posture { angle_deg: u32 },
 }
 
-/// Watches `/dev/input` for the Focus Pen Pro gestures node and drains its key
-/// transitions on demand from the presenter's `poll` loop.
+enum NodeKind {
+    Gestures { pressed: BTreeSet<u32> },
+    Posture { last_angle: Option<u32> },
+}
+
+struct OpenNode {
+    fd: OwnedFd,
+    kind: NodeKind,
+}
+
+/// Watches `/dev/input` for the Focus Pen Pro gesture and posture nodes and
+/// drains them on demand from the presenter's `poll` loop.
 pub(super) struct PenGestures {
     watch: Option<OwnedFd>,
     nodes: BTreeMap<Vec<u8>, OpenNode>,
 }
 
 impl PenGestures {
-    /// Starts watching `/dev/input` and opens any matching gesture node already present.
+    /// Starts watching `/dev/input` and opens any matching nodes already present.
     pub(super) fn watch() -> Self {
         Self::watch_at(Path::new(INPUT_DIR))
     }
@@ -78,7 +101,7 @@ impl PenGestures {
         gestures
     }
 
-    /// All descriptors to monitor for `POLLIN`: the `inotify` watch plus open gesture nodes.
+    /// All descriptors to monitor for `POLLIN`: the `inotify` watch plus open pen nodes.
     pub(super) fn fds(&self) -> impl Iterator<Item = RawFd> + '_ {
         self.watch
             .as_ref()
@@ -87,8 +110,8 @@ impl PenGestures {
             .chain(self.nodes.values().map(|node| node.fd.as_raw_fd()))
     }
 
-    /// Handles readability on any watched descriptor and returns decoded gesture transitions.
-    pub(super) fn handle_ready(&mut self, descriptors: &[libc::pollfd]) -> Vec<GestureEvent> {
+    /// Handles readability on any watched descriptor and returns decoded pen events.
+    pub(super) fn handle_ready(&mut self, descriptors: &[libc::pollfd]) -> Vec<PenEvent> {
         let mut events = Vec::new();
         if let Some(watch_fd) = self.watch.as_ref().map(AsRawFd::as_raw_fd)
             && descriptors
@@ -125,7 +148,7 @@ impl PenGestures {
         events
     }
 
-    fn read_watch(&mut self, directory: &Path, events: &mut Vec<GestureEvent>) {
+    fn read_watch(&mut self, directory: &Path, events: &mut Vec<PenEvent>) {
         let Some(watch) = &self.watch else {
             return;
         };
@@ -169,13 +192,15 @@ impl PenGestures {
         }
     }
 
-    fn close_node(&mut self, name: &[u8], events: &mut Vec<GestureEvent>) {
-        if let Some(node) = self.nodes.remove(name) {
-            for keycode in node.pressed {
-                events.push(GestureEvent {
+    fn close_node(&mut self, name: &[u8], events: &mut Vec<PenEvent>) {
+        if let Some(node) = self.nodes.remove(name)
+            && let NodeKind::Gestures { pressed } = node.kind
+        {
+            for keycode in pressed {
+                events.push(PenEvent::Gesture(GestureEvent {
                     keycode,
                     pressed: false,
-                });
+                }));
             }
         }
     }
@@ -188,30 +213,34 @@ impl PenGestures {
         let Some(fd) = open_readonly(&path) else {
             return;
         };
-        if !is_pen_gesture_device(&fd) {
+        let (kind, label) = if is_pen_gesture_device(&fd) {
+            (
+                NodeKind::Gestures {
+                    pressed: BTreeSet::new(),
+                },
+                GESTURE_DEVICE_NAME,
+            )
+        } else if is_pen_posture_device(&fd) {
+            (NodeKind::Posture { last_angle: None }, POSTURE_DEVICE_NAME)
+        } else {
             return;
-        }
+        };
         eprintln!(
             "Droidloom pen gestures: watching {} ({})",
-            GESTURE_DEVICE_NAME,
+            label,
             path.display()
         );
-        self.nodes.insert(
-            name.to_vec(),
-            OpenNode {
-                fd,
-                pressed: BTreeSet::new(),
-            },
-        );
+        self.nodes.insert(name.to_vec(), OpenNode { fd, kind });
     }
 }
 
-/// Drains non-blocking `input_event` structs from an open gesture node.
+/// Drains non-blocking `input_event` structs from an open pen node.
 /// Returns `false` if the device disconnected or returned a fatal error.
-fn drain_node(node: &mut OpenNode, out: &mut Vec<GestureEvent>) -> bool {
+fn drain_node(node: &mut OpenNode, out: &mut Vec<PenEvent>) -> bool {
     let mut batch = [std::mem::MaybeUninit::<libc::input_event>::uninit(); 32];
     let elem_size = std::mem::size_of::<libc::input_event>();
-    loop {
+    let mut latest_posture: Option<u32> = None;
+    let alive = loop {
         // SAFETY: `batch` is writable for `32 * elem_size` bytes.
         let read = unsafe {
             libc::read(
@@ -222,33 +251,49 @@ fn drain_node(node: &mut OpenNode, out: &mut Vec<GestureEvent>) -> bool {
         };
         if read < 0 {
             let err = io::Error::last_os_error();
-            return matches!(
+            break matches!(
                 err.kind(),
                 io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
             );
         }
         let Ok(read) = usize::try_from(read) else {
-            return false;
+            break false;
         };
         if read == 0 {
-            return false;
+            break false;
         }
         let count = read / elem_size;
         for slot in &batch[..count] {
             // SAFETY: the kernel initialized `count` complete `libc::input_event` values.
             let ev = unsafe { slot.assume_init() };
-            if let Some(gesture) = decode_input_event(ev.type_, ev.code, ev.value) {
-                let changed = if gesture.pressed {
-                    node.pressed.insert(gesture.keycode)
-                } else {
-                    node.pressed.remove(&gesture.keycode)
-                };
-                if changed {
-                    out.push(gesture);
+            match &mut node.kind {
+                NodeKind::Gestures { pressed } => {
+                    if let Some(gesture) = decode_input_event(ev.type_, ev.code, ev.value) {
+                        let changed = if gesture.pressed {
+                            pressed.insert(gesture.keycode)
+                        } else {
+                            pressed.remove(&gesture.keycode)
+                        };
+                        if changed {
+                            out.push(PenEvent::Gesture(gesture));
+                        }
+                    }
+                }
+                NodeKind::Posture { .. } => {
+                    if let Some(angle_deg) = decode_posture_event(ev.type_, ev.code, ev.value) {
+                        latest_posture = Some(angle_deg);
+                    }
                 }
             }
         }
+    };
+    if let (NodeKind::Posture { last_angle }, Some(angle_deg)) = (&mut node.kind, latest_posture)
+        && *last_angle != Some(angle_deg)
+    {
+        *last_angle = Some(angle_deg);
+        out.push(PenEvent::Posture { angle_deg });
     }
+    alive
 }
 
 fn decode_input_event(event_type: u16, code: u16, value: i32) -> Option<GestureEvent> {
@@ -265,6 +310,17 @@ fn decode_input_event(event_type: u16, code: u16, value: i32) -> Option<GestureE
         _ => return None,
     };
     Some(GestureEvent { keycode, pressed })
+}
+
+fn decode_posture_event(event_type: u16, code: u16, value: i32) -> Option<u32> {
+    if event_type != EV_ABS || code != ABS_BRAKE {
+        return None;
+    }
+    // `xiaomi-sheng-thp` computes `fmod(atan2(sin, cos) * 180 / pi, 360.0)`
+    // which yields signed degrees `[-180, 180]`, while stock HyperOS reports
+    // `0..360`. Wrapping via Euclidean remainder preserves exact angle mod 360
+    // inside Android's `[0.0, 1.0]` `AXIS_LTRIGGER` / `AXIS_BRAKE` range.
+    Some(value.rem_euclid(360) as u32)
 }
 
 fn watch_dir(directory: &Path) -> io::Result<OwnedFd> {
@@ -293,7 +349,8 @@ fn watch_dir(directory: &Path) -> io::Result<OwnedFd> {
 fn open_readonly(path: &Path) -> Option<OwnedFd> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: NUL-terminated path; fd checked before ownership transfer.
-    let raw = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    let raw =
+        unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     if raw >= 0 {
         // SAFETY: fresh descriptor owned exclusively here.
         Some(unsafe { OwnedFd::from_raw_fd(raw) })
@@ -312,7 +369,7 @@ fn is_pen_gesture_device(fd: &OwnedFd) -> bool {
     }
     let mut keys = [0_u8; KEY_MAX / 8 + 1];
     // EVIOCGBIT(EV_KEY, len)
-    let request = evdev_read(0x20 + 1, keys.len());
+    let request = evdev_read(0x20 + u64::from(EV_KEY), keys.len());
     // SAFETY: `keys` is writable for the length encoded in `request`.
     if unsafe { libc::ioctl(fd.as_raw_fd(), request as _, keys.as_mut_ptr()) } < 0 {
         return false;
@@ -321,6 +378,21 @@ fn is_pen_gesture_device(fd: &OwnedFd) -> bool {
         let idx = code as usize;
         keys[idx / 8] & (1 << (idx % 8)) != 0
     })
+}
+
+fn is_pen_posture_device(fd: &OwnedFd) -> bool {
+    if device_name(fd).as_deref() != Some(POSTURE_DEVICE_NAME) {
+        return false;
+    }
+    let mut axes = [0_u8; ABS_MAX / 8 + 1];
+    // EVIOCGBIT(EV_ABS, len)
+    let request = evdev_read(0x20 + u64::from(EV_ABS), axes.len());
+    // SAFETY: `axes` is writable for the length encoded in `request`.
+    if unsafe { libc::ioctl(fd.as_raw_fd(), request as _, axes.as_mut_ptr()) } < 0 {
+        return false;
+    }
+    let idx = usize::from(ABS_BRAKE);
+    axes[idx / 8] & (1 << (idx % 8)) != 0
 }
 
 fn device_name(fd: &OwnedFd) -> Option<String> {
@@ -364,6 +436,17 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_signed_and_unsigned_brake_angles() {
+        assert_eq!(decode_posture_event(EV_ABS, ABS_BRAKE, 0), Some(0));
+        assert_eq!(decode_posture_event(EV_ABS, ABS_BRAKE, 90), Some(90));
+        assert_eq!(decode_posture_event(EV_ABS, ABS_BRAKE, 360), Some(0));
+        assert_eq!(decode_posture_event(EV_ABS, ABS_BRAKE, -92), Some(268));
+        assert_eq!(decode_posture_event(EV_ABS, ABS_BRAKE, -180), Some(180));
+        assert_eq!(decode_posture_event(EV_ABS, 0x00, 100), None);
+        assert_eq!(decode_posture_event(EV_KEY, ABS_BRAKE, 1), None);
+    }
+
+    #[test]
     fn disconnect_releases_held_gesture_buttons() {
         let mut gestures = PenGestures {
             watch: None,
@@ -386,7 +469,7 @@ mod tests {
             b"event24".to_vec(),
             OpenNode {
                 fd: read_fd,
-                pressed,
+                kind: NodeKind::Gestures { pressed },
             },
         );
         drop(write_fd);
@@ -401,14 +484,14 @@ mod tests {
         assert_eq!(
             released,
             vec![
-                GestureEvent {
+                PenEvent::Gesture(GestureEvent {
                     keycode: 262,
                     pressed: false,
-                },
-                GestureEvent {
+                }),
+                PenEvent::Gesture(GestureEvent {
                     keycode: 264,
                     pressed: false,
-                },
+                }),
             ]
         );
         assert!(gestures.nodes.is_empty());

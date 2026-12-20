@@ -10,6 +10,9 @@ const FLAG_CANCELED: i32 = 0x20;
 pub const KIND_TOUCH: i32 = 1;
 pub const KIND_KEY: i32 = 2;
 pub const KIND_SCROLL: i32 = 7;
+pub const KIND_PEN_POSTURE: i32 = 9;
+/// `AMOTION_EVENT_ACTION_MOVE`.
+const ACTION_MOVE: i32 = 2;
 /// `AMOTION_EVENT_ACTION_SCROLL`.
 const ACTION_SCROLL: i32 = 8;
 
@@ -172,6 +175,7 @@ impl Engine {
                 }
                 self.key(sample, repeat, serial)?
             }
+            Payload::PenPosture { brake } => Self::pen_posture(sample, target, brake),
         };
         Ok(Some(RoutedEvent { target, event }))
     }
@@ -518,6 +522,21 @@ impl Engine {
         event
     }
 
+    /// Focus Pen Pro barrel roll posture (`ABS_BRAKE`): a single non-pointer
+    /// joystick axis update with no contact state to hold or cancel.
+    fn pen_posture(sample: Sample, target: Target, brake: f32) -> Event {
+        Event {
+            kind: KIND_PEN_POSTURE,
+            display: target.display,
+            action: ACTION_MOVE,
+            count: 1,
+            down_time: sample.timestamp,
+            event_time: sample.timestamp,
+            vertical_scroll: brake,
+            ..Event::default()
+        }
+    }
+
     #[allow(clippy::cast_precision_loss)] // Native MotionEvent coordinates are f32.
     fn motion(target: Target, gesture: &mut Gesture, action: i32, now: u64) -> Event {
         gesture.last_time = now.max(gesture.last_time);
@@ -757,6 +776,30 @@ mod tests {
                 .event
                 .action,
             10
+        );
+        assert!(engine.reset(200).is_empty());
+    }
+
+    #[test]
+    fn pen_posture_routes_as_joystick_brake_without_holding_contact() {
+        let mut engine = Engine::default();
+        engine.publish(target(), 1);
+        let record = droidloom_input_protocol::encode_pen_posture(0, 42, 100, 180, 7).unwrap();
+        let droidloom_input_protocol::Record::Input(sample) =
+            droidloom_input_protocol::decode(&record).unwrap()
+        else {
+            panic!("pen posture sample")
+        };
+        let routed = engine.process_batch(sample).unwrap();
+        assert_eq!(routed.len(), 1);
+        assert_eq!(
+            (
+                routed[0].event.kind,
+                routed[0].event.action,
+                routed[0].event.count,
+                routed[0].event.vertical_scroll
+            ),
+            (KIND_PEN_POSTURE, ACTION_MOVE, 1, 0.5)
         );
         assert!(engine.reset(200).is_empty());
     }

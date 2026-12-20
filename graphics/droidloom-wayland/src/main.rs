@@ -2579,6 +2579,40 @@ impl App {
         })
     }
 
+    fn handle_pen_event(&mut self, event: pen_gestures::PenEvent) {
+        match event {
+            pen_gestures::PenEvent::Gesture(gesture) => self.handle_pen_gesture(gesture),
+            pen_gestures::PenEvent::Posture { angle_deg } => self.handle_pen_posture(angle_deg),
+        }
+    }
+
+    fn handle_pen_posture(&mut self, angle_deg: u32) {
+        if !self.direct_input.supports_stylus() {
+            return;
+        }
+        let Some(object) = self.pen_gesture_target() else {
+            return;
+        };
+        let Some(route) = self
+            .tasks
+            .get(&object)
+            .filter(|task| task.accepts_present())
+            .and_then(|task| task.input_route)
+        else {
+            return;
+        };
+        let Ok(timestamp) = monotonic_timestamp_nanos() else {
+            return;
+        };
+        self.direct_input.set_blocked(self.clipboard.blocked());
+        if let Err(error) = self
+            .direct_input
+            .send_pen_posture(route, timestamp, angle_deg)
+        {
+            eprintln!("Droidloom pen posture: {error}");
+        }
+    }
+
     fn handle_pen_gesture(&mut self, event: pen_gestures::GestureEvent) {
         let target = if event.pressed {
             let Some(object) = self.pen_gesture_target() else {
@@ -4761,8 +4795,8 @@ fn poll_sources(
     {
         app.controllers.readable();
     }
-    for gesture in app.pen_gestures.handle_ready(descriptors) {
-        app.handle_pen_gesture(gesture);
+    for event in app.pen_gestures.handle_ready(descriptors) {
+        app.handle_pen_event(event);
     }
     let links = app.links.fd();
     if descriptors

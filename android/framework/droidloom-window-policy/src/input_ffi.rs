@@ -138,12 +138,12 @@ impl State {
         for event in next.process_batch(sample)? {
             if let Some(token) = self.tokens.get(&event.target.task) {
                 if !self.dispatch(&event.event, token.pointer) {
-                    if event.event.kind != 8 {
+                    if !matches!(event.event.kind, 8 | 9) {
                         self.recovering = true;
                         return Err("Android input dispatch rejected");
                     } else {
                         eprintln!(
-                            "Droidloom stylus dispatch dropped kind {} action {} for task {}",
+                            "Droidloom pen dispatch dropped kind {} action {} for task {}",
                             event.event.kind, event.event.action, event.target.task
                         );
                     }

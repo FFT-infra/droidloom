@@ -3,7 +3,7 @@ use droidloom_denial_ipc::{IpcError, SeqPacket};
 use droidloom_denial_protocol::{InputEvent, TouchAction};
 use droidloom_input_protocol::{
     MAX_POINTER_ID, PROTOCOL_MAJOR, RECORD_BYTES, encode_controller, encode_controller_focus,
-    encode_display_power, encode_key, encode_scroll, encode_touch, scale_fixed,
+    encode_display_power, encode_key, encode_pen_posture, encode_scroll, encode_touch, scale_fixed,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -193,6 +193,26 @@ impl DirectInput {
         if matches!(pen.action, 2 | 5) {
             self.pens.remove(&pen.tool);
         }
+        self.enqueue(Some(route), record)
+    }
+
+    pub fn send_pen_posture(
+        &mut self,
+        route: Route,
+        timestamp: u64,
+        angle_deg: u32,
+    ) -> Result<(), String> {
+        if !self.supports_stylus() {
+            return Ok(());
+        }
+        let record = encode_pen_posture(
+            route.display,
+            route.task,
+            timestamp,
+            angle_deg,
+            route.incarnation,
+        )
+        .map_err(|e| e.to_string())?;
         self.enqueue(Some(route), record)
     }
 
