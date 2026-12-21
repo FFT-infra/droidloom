@@ -270,6 +270,24 @@ bool DroidloomInput::inject(uintptr_t context, const DroidloomInputEvent* event,
                 event->pointers[0].y, ui::Transform{}, event->downTime, event->eventTime, 1,
                 &properties, &coords);
         androidEvent = &motion;
+    } else if (event->kind == 11) {
+        // Focus Pen Pro barrel roll posture (`ABS_BRAKE`, normalized 0..1).
+        // Matches stock HyperOS `NVTCapacitivePenP81c` + `JoystickInputMapper`:
+        // `AINPUT_SOURCE_JOYSTICK` `ACTION_MOVE` carrying both `AXIS_BRAKE` and
+        // `AXIS_LTRIGGER`, which Xiaomi's PenEngine posture receiver reads.
+        PointerProperties properties{};
+        properties.id = 0;
+        properties.toolType = ToolType::UNKNOWN;
+        PointerCoords coords{};
+        coords.setAxisValue(AMOTION_EVENT_AXIS_BRAKE, event->verticalScroll);
+        coords.setAxisValue(AMOTION_EVENT_AXIS_LTRIGGER, event->verticalScroll);
+        motion.initialize(ids.nextId(), 2, AINPUT_SOURCE_JOYSTICK,
+                ui::LogicalDisplayId{event->display}, {}, AMOTION_EVENT_ACTION_MOVE, 0,
+                ftl::Flags<MotionFlag>(0), 0, 0, 0, MotionClassification::NONE, ui::Transform{},
+                1.0f, 1.0f, AMOTION_EVENT_INVALID_CURSOR_POSITION,
+                AMOTION_EVENT_INVALID_CURSOR_POSITION, ui::Transform{}, event->downTime,
+                event->eventTime, 1, &properties, &coords);
+        androidEvent = &motion;
     } else return false;
     // The pinned dispatcher validates and updates its injection verifier before
     // enqueueing even in NONE mode. FAILED therefore must reach Rust; a socket

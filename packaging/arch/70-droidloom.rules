@@ -3,3 +3,4 @@ SUBSYSTEM=="block", KERNEL=="loop*", ATTR{loop/backing_file}=="*/lib/droidloom/*
 
 # Grant the active desktop session read access to Xiaomi Focus Pen Pro barrel gestures (BTN_6..BTN_9).
 ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Xiaomi Focus Pen Pro Gestures", ATTRS{phys}=="input/pen_p81c/gestures", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="NVTCapacitivePenP81c", TAG+="uaccess"

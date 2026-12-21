@@ -139,6 +139,13 @@ impl State {
         let mut next = self.engine.clone();
         for event in next.process(sample)? {
             if !self.dispatch_routed(&event) {
+                if event.event.kind == crate::input::KIND_PEN_POSTURE {
+                    eprintln!(
+                        "Droidloom pen posture dispatch dropped for task {}",
+                        event.target.task
+                    );
+                    continue;
+                }
                 self.recovering = true;
                 return Err("Android input dispatch rejected");
             }

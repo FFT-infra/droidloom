@@ -58,6 +58,8 @@ pub const KIND_CONTROLLER_FOCUS: u8 = 9;
 /// Record kind for one stylus frame: where the pen is, whether it touches,
 /// and its pressure, distance, tilt and buttons.
 pub const KIND_STYLUS: u8 = 10;
+/// Routed Focus Pen Pro barrel rotation angle (`ABS_BRAKE`, 0..=360 degrees).
+pub const KIND_PEN_POSTURE: u8 = 11;
 /// Highest pointer identity accepted by Android `MotionEvent`.
 pub const MAX_POINTER_ID: u32 = 31;
 /// Highest key identity defined by Linux's evdev input ABI.
@@ -273,6 +275,47 @@ pub struct StylusFrame {
     pub tilt_x: i16,
     /// Tilt toward positive y (down), hundredths of a degree, -9000..=9000.
     pub tilt_y: i16,
+}
+
+/// Encode one Focus Pen Pro barrel rotation (`ABS_BRAKE`) posture sample.
+///
+/// The angle is in whole degrees `[0, 360]` and decodes to normalized `[0.0, 1.0]`
+/// for Android's `AXIS_LTRIGGER` / `AXIS_BRAKE` posture contract.
+///
+/// # Errors
+///
+/// Rejects invalid display/task/incarnation identities or angles outside `0..=360`.
+pub fn encode_pen_posture(
+    android_display: u32,
+    task_id: u64,
+    timestamp_nanos: u64,
+    angle_deg: u32,
+    incarnation: u64,
+) -> Result<[u8; RECORD_BYTES], InputProtocolError> {
+    if incarnation == 0 || incarnation > i64::MAX as u64 {
+        return Err(InputProtocolError::Incarnation);
+    }
+    if android_display > i32::MAX as u32 {
+        return Err(InputProtocolError::AndroidDisplay);
+    }
+    let task_id = u32::try_from(task_id).map_err(|_| InputProtocolError::TaskId)?;
+    if task_id == 0 || task_id > i32::MAX as u32 {
+        return Err(InputProtocolError::TaskId);
+    }
+    if angle_deg > 360 {
+        return Err(InputProtocolError::Record);
+    }
+
+    let mut record = [0_u8; RECORD_BYTES];
+    record[0..4].copy_from_slice(&MAGIC);
+    record[4..6].copy_from_slice(&PROTOCOL_MAJOR.to_le_bytes());
+    record[6] = KIND_PEN_POSTURE;
+    record[8..12].copy_from_slice(&android_display.to_le_bytes());
+    record[12..16].copy_from_slice(&angle_deg.to_le_bytes());
+    record[16..24].copy_from_slice(&timestamp_nanos.to_le_bytes());
+    record[36..40].copy_from_slice(&task_id.to_le_bytes());
+    record[40..48].copy_from_slice(&incarnation.to_le_bytes());
+    Ok(record)
 }
 
 /// Encode one routed stylus frame. Each record carries the whole state of the
@@ -595,6 +638,11 @@ pub enum Payload {
         /// Host route sequence number.
         serial: u64,
     },
+    /// Normalized pen barrel rotation angle in `[0.0, 1.0]` (`angle_deg / 360.0`).
+    PenPosture {
+        /// Normalized roll angle mapped to `AXIS_LTRIGGER` / `AXIS_BRAKE`.
+        brake: f32,
+    },
 }
 
 /// One validated native input receiver record.
@@ -732,6 +780,13 @@ pub fn decode(bytes: &[u8]) -> Result<Record, InputProtocolError> {
             Payload::Key {
                 repeat: u16::from_le_bytes(bytes[24..26].try_into().unwrap()),
                 serial: wide(28),
+            }
+        }
+        KIND_PEN_POSTURE
+            if action == 0 && code <= 360 && bytes[24..36].iter().all(|byte| *byte == 0) =>
+        {
+            Payload::PenPosture {
+                brake: code as f32 / 360.0,
             }
         }
         _ => return Err(InputProtocolError::Record),
@@ -1190,5 +1245,27 @@ mod tests {
     #[test]
     fn invalid_task_close_fails_closed() {
         assert_eq!(encode_task_close(0), Err(InputProtocolError::TaskId));
+    }
+
+    #[test]
+    fn pen_posture_record_round_trips_and_fails_closed() {
+        let record = encode_pen_posture(0, 42, 100, 270, 7).unwrap();
+        let Record::Input(sample) = decode(&record).unwrap() else {
+            panic!("pen posture expected")
+        };
+        assert_eq!(sample.code, 270);
+        assert_eq!(sample.payload, Payload::PenPosture { brake: 0.75 });
+        assert_eq!(
+            encode_pen_posture(0, 42, 100, 361, 7),
+            Err(InputProtocolError::Record)
+        );
+        for (offset, value) in [(7, 1), (24, 1), (35, 1)] {
+            let mut malformed = record;
+            malformed[offset] = value;
+            assert!(decode(&malformed).is_err(), "offset {offset}");
+        }
+        let mut bad_angle = record;
+        bad_angle[12..16].copy_from_slice(&361_u32.to_le_bytes());
+        assert!(decode(&bad_angle).is_err());
     }
 }

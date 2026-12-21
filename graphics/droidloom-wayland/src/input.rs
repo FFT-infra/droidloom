@@ -3,7 +3,8 @@ use droidloom_denial_ipc::{IpcError, SeqPacket};
 use droidloom_denial_protocol::{InputEvent, TouchAction};
 use droidloom_input_protocol::{
     MAX_POINTER_ID, PROTOCOL_MAJOR, RECORD_BYTES, StylusFrame, encode_controller,
-    encode_controller_focus, encode_display_power, encode_key, encode_scroll, encode_stylus,
+    encode_controller_focus, encode_display_power, encode_key, encode_pen_posture, encode_scroll,
+    encode_stylus,
     encode_touch, scale_fixed, stylus,
 };
 use std::{
@@ -217,6 +218,26 @@ impl DirectInput {
         )
         .or_else(|error| self.fail(&format!("invalid native input: {error}")))?;
         self.stylus = (frame.state & stylus::PROXIMITY != 0).then_some(route);
+        self.enqueue(record)
+    }
+
+    pub fn send_pen_posture(
+        &mut self,
+        route: Route,
+        timestamp: u64,
+        angle_deg: u32,
+    ) -> Result<(), String> {
+        if self.socket.is_none() {
+            return Ok(());
+        }
+        let record = encode_pen_posture(
+            route.display,
+            route.task,
+            timestamp,
+            angle_deg,
+            route.incarnation,
+        )
+        .map_err(|e| e.to_string())?;
         self.enqueue(record)
     }
 
