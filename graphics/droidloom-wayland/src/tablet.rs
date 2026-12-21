@@ -97,6 +97,14 @@ impl Tablets {
         }
     }
 
+    /// Surfaces currently under a tablet tool in proximity, most recently added first.
+    pub(super) fn proximity_surfaces(&self) -> impl Iterator<Item = &WlSurface> {
+        self.tools
+            .iter()
+            .rev()
+            .filter_map(|(_, tool)| tool.surface.as_ref())
+    }
+
     fn tool(&mut self, proxy: &ZwpTabletToolV2) -> Option<&mut Tool> {
         self.tools
             .iter_mut()

@@ -88,6 +88,28 @@ pub(super) fn android_keycode(scan: u32) -> Option<i32> {
         139 => 82,  // MENU
         158 => 4,   // BACK
         159 => 125, // FORWARD
+        // Xiaomi Focus Pen Pro gestures (evdev BTN_6..BTN_9) and Focus Pen buttons.
+        262 => 194, // BUTTON_7 (Pinch / 捏合)
+        263 => 195, // BUTTON_8 (Double-tap / 双击)
+        264 => 196, // BUTTON_9 (Slide Up / 上滑)
+        265 => 197, // BUTTON_10 (Slide Down / 下滑)
+        331 => 194, // BUTTON_7 (pen button 1, Focus Pen primary)
+        332 => 195, // BUTTON_8 (pen button 2, Focus Pen secondary)
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::android_keycode;
+
+    #[test]
+    fn maps_xiaomi_focus_pen_buttons_and_gestures() {
+        assert_eq!(android_keycode(262), Some(194));
+        assert_eq!(android_keycode(263), Some(195));
+        assert_eq!(android_keycode(264), Some(196));
+        assert_eq!(android_keycode(265), Some(197));
+        assert_eq!(android_keycode(331), Some(194));
+        assert_eq!(android_keycode(332), Some(195));
+    }
 }

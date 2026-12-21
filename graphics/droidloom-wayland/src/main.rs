@@ -8,6 +8,7 @@ mod clock;
 mod colour;
 mod content_threads;
 mod controllers;
+mod pen_gestures;
 mod cpu_floor;
 mod density;
 mod exact_placement;
@@ -522,6 +523,8 @@ struct App {
     densities: density::Densities,
     keep_running: keep_running::Kept,
     controllers: controllers::Controllers,
+    pen_gestures: pen_gestures::PenGestures,
+    pen_gesture_pressed: BTreeMap<u32, TaskObjectId>,
     titles: titles::Titles,
     /// The density last sent for Android's display.
     display_density: Option<u32>,
@@ -2576,6 +2579,60 @@ impl App {
         self.focused = None;
         self.pointer_contact = None;
         self.touch_contacts.clear();
+        self.pen_gesture_pressed.clear();
+    }
+
+    fn pen_gesture_target(&self) -> Option<TaskObjectId> {
+        // Priority 1: task currently under a stylus in proximity (works even if
+        // Denial's shell momentarily reclaimed keyboard focus).
+        let proximity_target = self.tablets.proximity_surfaces().find_map(|surface| {
+            let object = self.task_for_surface(surface)?;
+            let task = self.tasks.get(&object)?;
+            (!task.closing && !task.suspended).then_some(object)
+        });
+        if proximity_target.is_some() {
+            return proximity_target;
+        }
+        // Priority 2: currently focused Android task.
+        self.focused.filter(|object| {
+            self.tasks
+                .get(object)
+                .is_some_and(|task| !task.closing && !task.suspended)
+        })
+    }
+
+    fn handle_pen_gesture(&mut self, event: pen_gestures::GestureEvent) {
+        let target = if event.pressed {
+            let Some(object) = self.pen_gesture_target() else {
+                return;
+            };
+            self.pen_gesture_pressed.insert(event.keycode, object);
+            object
+        } else {
+            let Some(object) = self.pen_gesture_pressed.remove(&event.keycode) else {
+                return;
+            };
+            if self.tasks.get(&object).is_none_or(|task| task.closing) {
+                return;
+            }
+            object
+        };
+        let timestamp = monotonic_timestamp_nanos().unwrap_or(0);
+        if let Err(error) = self.send_input(
+            target,
+            InputEvent::Key {
+                action: if event.pressed {
+                    KeyAction::Down
+                } else {
+                    KeyAction::Up
+                },
+                keycode: event.keycode,
+                repeat: 0,
+            },
+            timestamp,
+        ) {
+            self.fail(&error.to_string());
+        }
     }
 
     fn clear_contacts(&mut self) {
@@ -4536,6 +4593,8 @@ fn run() -> Result<(), PresenterError> {
         densities: density::Densities::load(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME")),
         keep_running: keep_running::Kept::load(identity.uid()),
         controllers: controllers::Controllers::watch(),
+        pen_gestures: pen_gestures::PenGestures::watch(),
+        pen_gesture_pressed: BTreeMap::new(),
         titles: titles::Titles::new(env::var_os("XDG_DATA_HOME"), env::var_os("HOME")),
         display_density: None,
         endpoint: None,
@@ -4709,6 +4768,7 @@ fn poll_sources(
         .into_iter()
         .chain(app.controllers.fd())
         .chain(app.keep_running.fd())
+        .chain(app.pen_gestures.fds())
     {
         descriptors.push(libc::pollfd {
             fd,
@@ -4848,6 +4908,9 @@ fn poll_sources(
         .any(|event| Some(event.fd) == controllers && event.revents & libc::POLLIN != 0)
     {
         app.controllers.readable();
+    }
+    for gesture in app.pen_gestures.handle_ready(descriptors) {
+        app.handle_pen_gesture(gesture);
     }
     let links = app.links.fd();
     if descriptors
