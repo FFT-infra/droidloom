@@ -364,6 +364,12 @@ fn webcams_file() -> Option<PathBuf> {
     config_file("camera-v1.json")
 }
 
+/// The switch the presenter reads for the tablet tool cursor:
+/// `$XDG_CONFIG_HOME/droidloom/stylus-v1.json`.
+fn stylus_file() -> Option<PathBuf> {
+    config_file("stylus-v1.json")
+}
+
 fn config_file(name: &str) -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -408,6 +414,28 @@ pub fn set_webcams(on: bool) -> Result<(), String> {
     write_json(
         &webcams_file().ok_or("No home folder")?,
         &json!({"webcams": on}),
+    )
+}
+
+/// Whether the compositor software cursor stays visible while a stylus hovers
+/// or touches an Android window; off by default for direct-screen tablets.
+pub fn pen_cursor() -> bool {
+    stylus_file().is_some_and(|file| pen_cursor_in(&file))
+}
+
+fn pen_cursor_in(file: &Path) -> bool {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|switch| switch["showCursor"].as_bool())
+        .unwrap_or(false)
+}
+
+/// Shows or hides the compositor software cursor over Android windows for pens.
+pub fn set_pen_cursor(on: bool) -> Result<(), String> {
+    write_json(
+        &stylus_file().ok_or("No home folder")?,
+        &json!({"showCursor": on}),
     )
 }
 

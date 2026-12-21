@@ -6,6 +6,7 @@
 //! pen's tip acts as a finger.
 
 use super::{App, TaskObjectId, input_time, monotonic_timestamp_nanos};
+use std::path::{Path, PathBuf};
 use droidloom_input_protocol::{StylusFrame, stylus};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, event_created_child,
@@ -313,6 +314,35 @@ fn centidegrees(degrees: f64) -> i16 {
     (degrees * 100.0).round().clamp(-limit, limit) as i16
 }
 
+/// `$XDG_CONFIG_HOME/droidloom/stylus-v1.json` controls whether the compositor
+/// software cursor stays visible while a tablet tool hovers or touches an
+/// Android task surface (`{"showCursor": true|false}`). Defaults to hidden
+/// (`false`), matching direct-screen tablets.
+fn stylus_config_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".config"))
+        })
+        .map(|config| config.join("droidloom/stylus-v1.json"))
+}
+
+fn show_cursor_in(path: &Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|config| config["showCursor"].as_bool())
+        .unwrap_or(false)
+}
+
+fn stylus_cursor_visible() -> bool {
+    stylus_config_file().is_some_and(|path| show_cursor_in(&path))
+}
+
 /// Wayland's normalized axes, 0..=65535, as the wire's.
 fn normalized(value: u32) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
@@ -376,6 +406,26 @@ impl Dispatch<ZwpTabletToolV2, ()> for App {
         if let Event::Removed = event {
             app.remove_tool(conn, qh, proxy);
             return;
+        }
+        let hide_cursor = match &event {
+            Event::ProximityIn { serial, surface, .. } => {
+                (app.task_for_surface(surface).is_some() && !stylus_cursor_visible())
+                    .then_some(*serial)
+            }
+            Event::Down { serial } => {
+                let surface = app
+                    .tablets
+                    .tool(proxy)
+                    .and_then(|tool| tool.surface.clone());
+                let on_task = surface
+                    .as_ref()
+                    .is_some_and(|surface| app.task_for_surface(surface).is_some());
+                (on_task && !stylus_cursor_visible()).then_some(*serial)
+            }
+            _ => None,
+        };
+        if let Some(serial) = hide_cursor {
+            proxy.set_cursor(serial, None, 0, 0);
         }
         let Some(tool) = app.tablets.tool(proxy) else {
             return;
@@ -514,5 +564,20 @@ mod tests {
         assert_eq!(centidegrees(-91.0), -9_000);
         assert_eq!(normalized(70_000), u16::MAX);
         assert_eq!(normalized(512), 512);
+    }
+
+    #[test]
+    fn stylus_cursor_hides_by_default_and_follows_config() {
+        let path = std::env::temp_dir()
+            .join(format!("droidloom-wayland-stylus-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert!(!show_cursor_in(&path));
+        std::fs::write(&path, br#"{"showCursor": true}"#).unwrap();
+        assert!(show_cursor_in(&path));
+        std::fs::write(&path, br#"{"showCursor": false}"#).unwrap();
+        assert!(!show_cursor_in(&path));
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(!show_cursor_in(&path));
+        let _ = std::fs::remove_file(&path);
     }
 }

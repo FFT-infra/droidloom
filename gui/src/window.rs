@@ -119,6 +119,8 @@ pub struct Droidloom {
     /// Whether Android apps may use the webcams; `None` until read, and
     /// where braun serves the cameras.
     webcams: Option<bool>,
+    /// Whether the compositor software cursor stays visible for tablet pens.
+    pen_cursor: bool,
     /// The last thing that went wrong, until the next change.
     note: Option<SharedString>,
     apps: Apps,
@@ -172,6 +174,7 @@ impl Droidloom {
             choosing: false,
             density: DENSITY,
             webcams: None,
+            pen_cursor: false,
             note: None,
             apps: Apps::None,
             list: list_state(HOME_ISLANDS + 1),
@@ -179,14 +182,21 @@ impl Droidloom {
             visible: window.visibility().is_visible(),
             poke,
             _poll: cx.spawn(async move |this, cx| {
-                let (density, webcams) = cx
-                    .background_spawn(async { (droidloom::app_density(), droidloom::webcams()) })
+                let (density, webcams, pen_cursor) = cx
+                    .background_spawn(async {
+                        (
+                            droidloom::app_density(),
+                            droidloom::webcams(),
+                            droidloom::pen_cursor(),
+                        )
+                    })
                     .await;
                 let _ = this.update(cx, |view, cx| {
                     if let Some(density) = density {
                         view.density = density;
                     }
                     view.webcams = webcams;
+                    view.pen_cursor = pen_cursor;
                     cx.notify();
                 });
                 Self::poll(this, poked, cx).await
@@ -411,6 +421,31 @@ impl Droidloom {
                     Ok(()) => view.webcams = Some(on),
                     Err(why) => {
                         view.note = Some(format!("Could not change the webcams: {why}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn choose_pen_cursor(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.choosing || self.pen_cursor == on {
+            return;
+        }
+        self.choosing = true;
+        self.note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { droidloom::set_pen_cursor(on) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.choosing = false;
+                match done {
+                    Ok(()) => view.pen_cursor = on,
+                    Err(why) => {
+                        view.note = Some(format!("Could not change the pen cursor: {why}").into());
                     }
                 }
                 cx.notify();
@@ -855,6 +890,35 @@ impl Droidloom {
             })
     }
 
+    /// The stylus cursor switch: off by default for direct-screen tablets.
+    fn pen_cursor_row(&self, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let free = !self.choosing;
+        div()
+            .id("pen-cursor")
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child("Pen cursor")
+                    .child(self.secondary(
+                        "Show the desktop pointer arrow under a stylus over Android windows",
+                    )),
+            )
+            .child(self.toggle(on).when(!free, |toggle| toggle.opacity(0.4)))
+            .when(free, |row| {
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_pen_cursor(!on, cx)))
+            })
+    }
+
     /// Droidloom's own settings: how big apps draw, how they draw, the
     /// games driver, and the webcams where braun does not serve the cameras.
     fn settings_island(&self, cx: &mut Context<Self>) -> Div {
@@ -945,6 +1009,8 @@ impl Droidloom {
                     .child(self.separator())
                     .child(self.webcams_row(on, cx))
             })
+            .child(self.separator())
+            .child(self.pen_cursor_row(self.pen_cursor, cx))
     }
 
     /// One island that says something about the apps.
