@@ -200,13 +200,20 @@ bool DroidloomInput::inject(uintptr_t context, const DroidloomInputEvent* event,
         // the key at this scan code is the one its character map names.
         int32_t deviceId = -1;
         int32_t keyCode = event->keyCode;
-        for (const InputDeviceInfo& device : input.mReader.getInputDevices()) {
-            if (device.getIdentifier().uniqueId != "<droidloom-host-keyboard>") continue;
-            deviceId = device.getId();
-            int32_t mapped;
-            const KeyCharacterMap* map = device.getKeyCharacterMap();
-            if (map != nullptr && map->mapKey(event->scanCode, 0, &mapped) == OK) keyCode = mapped;
-            break;
+        const bool focusPenKey =
+                (event->scanCode >= 262 && event->scanCode <= 265) ||
+                event->scanCode == 331 || event->scanCode == 332;
+        if (focusPenKey) {
+            deviceId = input.stylusDevice();
+        } else {
+            for (const InputDeviceInfo& device : input.mReader.getInputDevices()) {
+                if (device.getIdentifier().uniqueId != "<droidloom-host-keyboard>") continue;
+                deviceId = device.getId();
+                int32_t mapped;
+                const KeyCharacterMap* map = device.getKeyCharacterMap();
+                if (map != nullptr && map->mapKey(event->scanCode, 0, &mapped) == OK) keyCode = mapped;
+                break;
+            }
         }
         key.initialize(ids.nextId(), deviceId, AINPUT_SOURCE_KEYBOARD,
                 ui::LogicalDisplayId{event->display}, {}, event->action, event->flags, keyCode,

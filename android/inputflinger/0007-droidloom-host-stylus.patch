@@ -19,7 +19,7 @@ diff --git a/services/inputflinger/reader/EventHub.cpp b/services/inputflinger/r
 index 3c14ab9..91915e8 100644
 --- a/services/inputflinger/reader/EventHub.cpp
 +++ b/services/inputflinger/reader/EventHub.cpp
-@@ -3037,6 +3037,24 @@ void EventHub::createVirtualKeyboardLocked() {
+@@ -3037,6 +3037,25 @@ void EventHub::createVirtualKeyboardLocked() {
              InputDeviceClass::DPAD;
      hostKeyboard->loadKeyMapLocked();
      addDeviceLocked(std::move(hostKeyboard));
@@ -37,9 +37,10 @@ index 3c14ab9..91915e8 100644
 +    auto hostStylus = std::make_unique<Device>(
 +            -1, mNextDeviceId++, "<droidloom-host-stylus>", hostStylusIdentifier,
 +            /*associatedDevice=*/nullptr);
-+    hostStylus->classes = InputDeviceClass::EXTERNAL_STYLUS;
++    hostStylus->classes = InputDeviceClass::EXTERNAL_STYLUS | InputDeviceClass::KEYBOARD;
 +    hostStylus->absBitmask.set(ABS_PRESSURE, true);
 +    hostStylus->absState[ABS_PRESSURE] = {.info = {.minValue = 0, .maxValue = 65535}, .value = 0};
++    hostStylus->loadKeyMapLocked();
 +    addDeviceLocked(std::move(hostStylus));
  }
  

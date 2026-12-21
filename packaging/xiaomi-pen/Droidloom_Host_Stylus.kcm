@@ -1,0 +1,13 @@
+# Key character map for Droidloom Host Stylus.
+# Replaces Generic.kcm's `fallback DPAD_CENTER` on BUTTON_7..10 (which leaves
+# touch mode and clicks focused UI views) with standard AOSP stylus fallbacks
+# on BUTTON_7/8 and no fallback on BUTTON_9/10.
+type SPECIAL_FUNCTION
+
+key BUTTON_7 {
+    base:                               fallback STYLUS_BUTTON_PRIMARY
+}
+
+key BUTTON_8 {
+    base:                               fallback STYLUS_BUTTON_SECONDARY
+}

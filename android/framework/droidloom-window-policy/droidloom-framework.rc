@@ -23,6 +23,11 @@ on post-fs-data
 # Apps that bundle Xiaomi's pen SDK look for its jar in /system_ext/framework
 # before they act on the pen's pinch and slide keys. The directory holds
 # Droidloom's own jar of that name and nothing else.
+# Provide Droidloom_Host_Stylus.kcm so Focus Pen buttons do not inherit
+# Generic.kcm's DPAD_CENTER fallback.
+on post-fs-data
+    mount overlay overlay /system/usr/keychars ro lowerdir=/droidloom/ime/xiaomi-pen-kcm:/system/usr/keychars
+
 on post-fs-data && property:ro.product.manufacturer=Xiaomi
     mount overlay overlay /system_ext/framework ro lowerdir=/droidloom/ime/xiaomi-pen:/system_ext/framework
 

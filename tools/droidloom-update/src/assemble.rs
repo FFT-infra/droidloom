@@ -509,6 +509,10 @@ pub fn assemble_artifacts(
         ("packaging/location/setup", "ime/location-setup"),
         ("packaging/xiaomi-pen/setup", "ime/xiaomi-pen-setup"),
         (
+            "packaging/xiaomi-pen/Droidloom_Host_Stylus.kcm",
+            "ime/xiaomi-pen-kcm/Droidloom_Host_Stylus.kcm",
+        ),
+        (
             "android/framework/droidloom-home/droidloom-home.rc",
             "ime/droidloom-home.rc",
         ),
