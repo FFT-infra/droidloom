@@ -159,8 +159,8 @@ DecoderIntf::DecoderIntf(const std::shared_ptr<C2ReflectorHelper>& reflector,
             DefineParam(mSize, C2_PARAMKEY_PICTURE_SIZE)
             .withDefault(new C2StreamPictureSizeInfo::output(0u, 320, 240))
             .withFields({
-                C2F(mSize, width).inRange(64, 4096, 2),
-                C2F(mSize, height).inRange(64, 4096, 2),
+                C2F(mSize, width).inRange(96, 4096, 2),
+                C2F(mSize, height).inRange(96, 4096, 2),
             })
             .withSetter(SizeSetter)
             .build());
@@ -169,8 +169,8 @@ DecoderIntf::DecoderIntf(const std::shared_ptr<C2ReflectorHelper>& reflector,
             DefineParam(mMaxSize, C2_PARAMKEY_MAX_PICTURE_SIZE)
             .withDefault(new C2StreamMaxPictureSizeTuning::output(0u, 320, 240))
             .withFields({
-                C2F(mMaxSize, width).inRange(64, 4096, 2),
-                C2F(mMaxSize, height).inRange(64, 4096, 2),
+                C2F(mMaxSize, width).inRange(96, 4096, 2),
+                C2F(mMaxSize, height).inRange(96, 4096, 2),
             })
             .withSetter(MaxPictureSizeSetter, mSize)
             .build());
